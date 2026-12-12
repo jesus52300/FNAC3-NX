@@ -1,0 +1,11 @@
+[package]
+name = "fnac-decompile"
+version = "0.1.0"
+edition = "2021"
+description = "Turn a user-supplied Clickteam Fusion 2.5 EXE into the runtime data used by the FNAC 3 port"
+license = "MIT"
+
+[dependencies]
+fusion-core = { path = "../fusion-core", features = ["serde", "pack"] }
+fusion-format = { path = "../fusion-format" }
+serde_json = { workspace = true }

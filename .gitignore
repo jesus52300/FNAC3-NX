@@ -1,0 +1,27 @@
+# The repository never holds game data or anything derived from it.
+original game/
+work/
+build/
+out/
+*.exe
+*.dll
+*.nro
+*.nsp
+*.xci
+*.mfa
+*.ccn
+*.dat
+game.fnac
+game.json
+report.json
+assets/
+romfs/
+
+# Rust
+target/
+**/target/
+
+dist/
+nro/build/
+nro/*.elf
+nro/*.nacp

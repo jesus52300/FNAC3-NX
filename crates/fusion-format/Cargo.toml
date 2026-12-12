@@ -1,0 +1,11 @@
+[package]
+name = "fusion-format"
+version = "0.1.0"
+edition = "2021"
+description = "Clean-room reader for Clickteam Fusion 2.5 executables"
+license = "MIT"
+
+[dependencies]
+fusion-core = { path = "../fusion-core", features = ["serde", "pack"] }
+flate2 = { workspace = true }
+serde = { workspace = true }

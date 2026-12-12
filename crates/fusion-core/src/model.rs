@@ -1,0 +1,276 @@
+use alloc::string::String;
+use alloc::vec::Vec;
+
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
+
+/// Everything the decompiler found in one game executable.
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Game {
+    pub meta: Meta,
+    pub global_values: Vec<GlobalValue>,
+    pub global_strings: Vec<String>,
+    pub extensions: Vec<Extension>,
+    pub objects: Vec<ObjectDef>,
+    pub frames: Vec<Frame>,
+    pub images: Vec<ImageRef>,
+    pub sounds: Vec<SoundRef>,
+}
+
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Meta {
+    pub name: String,
+    pub author: String,
+    pub copyright: String,
+    pub editor_filename: String,
+    pub target_filename: String,
+    /// Fusion product build (287 for FNAC 3 v1.0.3).
+    pub build: i32,
+    pub runtime_version: u16,
+    pub window_width: i32,
+    pub window_height: i32,
+    pub frame_rate: i32,
+    pub graphics_mode: i16,
+}
+
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct GlobalValue {
+    pub value: GlobalValueKind,
+    /// 0 = integer, 2 = float (Fusion stores this byte next to the value).
+    pub kind: u8,
+}
+
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub enum GlobalValueKind {
+    Int(i32),
+    Float(f32),
+}
+
+impl Default for GlobalValueKind {
+    fn default() -> Self {
+        GlobalValueKind::Int(0)
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Extension {
+    pub handle: i16,
+    pub name: String,
+    pub sub_type: String,
+    pub magic: i32,
+}
+
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct ObjectDef {
+    /// Runtime object handle (also called object info number).
+    pub handle: u16,
+    /// Fusion object type: 2 active, 1 backdrop, 7 counter, 32+ extension.
+    pub object_type: i16,
+    pub flags: i16,
+    pub name: String,
+    pub identifier: [u8; 4],
+    pub animations: Vec<Animation>,
+    pub values: Vec<i32>,
+    pub strings: Vec<String>,
+    pub movements: Vec<Movement>,
+    pub counter: Option<CounterDef>,
+    pub backdrop: Option<BackdropDef>,
+    /// Raw ObjectCommon payload. Kept so later passes can read fields this
+    /// version does not model yet, without needing the EXE again.
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Vec::is_empty"))]
+    pub raw_common: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Animation {
+    /// Index in the object's animation list (Fusion: "animation").
+    pub index: u16,
+    /// 32 directions; most objects only use a few.
+    pub directions: Vec<Direction>,
+}
+
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Direction {
+    pub min_speed: i8,
+    pub max_speed: i8,
+    pub repeat: i16,
+    pub back_to: i16,
+    /// Image handles, 1-based in the EXE, stored 0-based after reading.
+    pub frames: Vec<u16>,
+}
+
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Movement {
+    /// Movement type id (1 mouse, 2 race, 3 eight directions, 4 ball, 5 path,
+    /// 9 platform, 14 extension).
+    pub kind: u16,
+    pub player: u16,
+    pub moving_at_start: u8,
+    pub direction_at_start: i32,
+    pub data: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct CounterDef {
+    pub initial: i32,
+    pub minimum: i32,
+    pub maximum: i32,
+    pub images: Vec<i16>,
+}
+
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct BackdropDef {
+    pub width: i32,
+    pub height: i32,
+    pub image: i16,
+    pub obstacle: i16,
+    pub collision: i16,
+}
+
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Frame {
+    pub handle: u16,
+    pub name: String,
+    pub width: i32,
+    pub height: i32,
+    pub background: u32,
+    pub layers: Vec<Layer>,
+    pub instances: Vec<Instance>,
+    pub events: Vec<EventGroup>,
+}
+
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Layer {
+    pub name: String,
+    pub flags: u32,
+    pub x_coeff: f32,
+    pub y_coeff: f32,
+}
+
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Instance {
+    pub handle: u16,
+    pub object_info: u16,
+    pub x: i32,
+    pub y: i32,
+    pub layer: i16,
+    pub parent_type: i16,
+    pub parent_handle: i16,
+}
+
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct EventGroup {
+    pub flags: u16,
+    /// Editor line number, useful for readable reports.
+    pub line: i16,
+    /// 0 = normal event, 1 = group, 2 = comment, 3 = disabled, ... (Fusion's
+    /// `EVFLAGS` bits).
+    pub group_id: u16,
+    pub conditions: Vec<Condition>,
+    pub actions: Vec<Action>,
+}
+
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Condition {
+    pub object_type: i16,
+    pub num: i16,
+    pub object_info: u16,
+    pub object_info_list: i16,
+    pub flags: u8,
+    pub other_flags: u8,
+    pub def_type: u8,
+    pub identifier: i16,
+    pub params: Vec<Param>,
+}
+
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Action {
+    pub object_type: i16,
+    pub num: i16,
+    pub object_info: u16,
+    pub object_info_list: i16,
+    pub flags: u8,
+    pub other_flags: u8,
+    pub def_type: u8,
+    pub params: Vec<Param>,
+}
+
+/// One condition/action parameter. The payload is kept lossless; `ints` and
+/// `text` are convenience views filled for the codes we understand.
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Param {
+    pub code: i16,
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Vec::is_empty"))]
+    pub raw: Vec<u8>,
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Vec::is_empty"))]
+    pub ints: Vec<i32>,
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub text: Option<String>,
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub expr: Option<ExprParam>,
+}
+
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct ExprParam {
+    pub comparison: i16,
+    pub items: Vec<Expr>,
+}
+
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Expr {
+    /// -1 = system, -7 = player, >= 0 = an object info/type.
+    pub object_type: i16,
+    pub num: i16,
+    /// Parsed constant for the common system expressions.
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub int: Option<i32>,
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub float: Option<f64>,
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub text: Option<String>,
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Vec::is_empty"))]
+    pub raw: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct ImageRef {
+    pub handle: u32,
+    pub width: i16,
+    pub height: i16,
+    pub hot_x: i16,
+    pub hot_y: i16,
+    pub action_x: i16,
+    pub action_y: i16,
+    /// File name in the asset folder, e.g. `images/0001.png`.
+    pub file: String,
+}
+
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct SoundRef {
+    pub handle: u32,
+    pub name: String,
+    pub format: String,
+    pub file: String,
+}

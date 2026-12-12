@@ -1,0 +1,116 @@
+# Journey
+
+Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
+entry first. Every number below comes from a run on the real v1.0.3 EXE
+(SHA-256 `549a95d0…160731`).
+
+## 2026-12-12 — Milestone 1: data, assets, first NRO
+
+### What the game is
+
+- `Five Nights at Candy's 3.exe`, 509,837,626 bytes, PE32, 5 sections.
+- Game data starts at `0x108200` with the 32-byte pack header (`0x7777…`,
+  `dataSize = 1,949,715`), then `PAMU` (Unicode).
+- Fusion runtime version 770, product 2, **build 287**.
+- 115 top-level chunks, 88 frames, 859 objects, 3,270 images, 138 sounds,
+  8 extensions, 16 global values.
+- The chunk cipher key comes from the app name, empty copyright and
+  `C:\Users\Emil\Desktop\Five Nights at Candy's 3\Five Nights At Candy's 3.mfa`.
+
+### Decompiler (done and verified)
+
+Implemented in Rust (`crates/fusion-format`, `crates/fusion-core`,
+`crates/fnac-decompile`):
+
+- PE section scan and `PAMU`/`PAME` location.
+- Chunk stream: zlib, encrypted, compressed+encrypted (odd-chunk XOR included).
+- Key derivation, modified-RC4 KSA and a reusable keystream.
+- App header, extensions, globals, frame handles.
+- 859 object definitions: chunked 2.5 layout (not the flat 8787 layout this
+  build does not use), animations (32 directions), alterable values/strings,
+  movement table, counter block, backdrop blocks.
+- 88 frames: header, layers, instances, events.
+- Event program: `ER>>`, `ERop`, `ERes`, `ERev`, `<<ER`; event groups; all 26
+  parameter codes used by the game; expression items.
+- Image bank (3270 items, 24-bit BGR with optional alpha plane) to PNG.
+- Sound bank (138 Ogg Vorbis) to `.ogg`.
+
+Validation on the full game:
+
+```
+objects   859
+frames    88
+instances 33190
+groups    6367
+events    39001 (17684 conditions + 21317 actions)
+images    3270 written
+sounds    138 written
+warnings  0
+item_size_errors 0
+group_size_errors 0
+```
+
+The same numbers came from an independent Python reference walker before the
+Rust port, so the event stream is byte-exact, not "close enough".
+
+Opcode spread: 60 distinct conditions, 111 distinct actions
+(see `docs/OPCODES.md`). Most-used: compare alterable value `2/-42` (5,948),
+set alterable value `2/31` (5,699), collision `2/-24` (1,795),
+`2/-25` (1,595), start-of-frame `-1/-3` (943).
+
+Extensions used by the game (each needs a 1:1 implementation):
+
+```
+Layer.mfx  txtblt.mfx  kcini.mfx  Platform.mfx
+kcwctrl.mfx  Box2DJoint.mfx  Box2DBase.mfx  Box2DRopeAndChain.mfx
+```
+
+### Frame compositor (done)
+
+`fnac-decompile --preview N` resolves every placed instance's first image,
+applies the hot spot, sorts by layer, alpha-blends onto the frame background,
+and writes `preview.bin` + `preview.png`. Frame 2 (`Intro`) shows the real
+dark animatronic face and two eyes, so the image bank, animation tables,
+instance coordinates and colour key all agree.
+
+### NRO (first build done)
+
+`nro/` builds `fnac3recomp.nro` with devkitA64 + libnx. It loads
+`sdmc:/switch/fnac3/preview.bin` and shows it letterboxed at 720p. This proves
+the data path and the toolchain; it is **not** the game running.
+
+### What is missing (next milestones)
+
+1. **Event VM.** Dispatch `(object_type, num)` to real Fusion condition and
+   action handlers. The IR already holds every parameter and expression.
+   Start with the 20 most-used opcodes, keep the "unimplemented" report, and
+   grow coverage against recorded playthroughs.
+2. **Object runtime.** Per-instance alterable values, animations, collisions,
+   layer ordering, object creation/destruction, object selection semantics
+   (Fusion's "picked objects" rules are part of 1:1 behaviour).
+3. **Extensions.** `txtblt` (all game text), `kcini` (save file), `Layer`
+   (parallax), `Platform`, `kcwctrl`, and the Box2D family. `kcini` is the
+   save-file path, so the port must not write a PC save format.
+4. **deko3d renderer.** Sprite batching with one texture atlas, frame pacing
+   at 60 Hz, then audio through libnx `audout` (Ogg decoding needed).
+5. **Input.** Map keyboard/mouse conditions to the controller; the mouse-driven
+   parts need a cursor abstraction.
+
+## Open questions / risks
+
+- Build 287 event layout differs from build 296; this parser is written for
+  287 and validates byte-exactly. Other builds will need their own layout
+  checks.
+- Two animation frame indices point past the image bank (the report counts
+  them). The original runtime tolerates this; we need to confirm what it draws.
+- Box2D is used by at least one extension object. If gameplay depends on it,
+  a deterministic physics implementation is required for 1:1 logic.
+- The Fusion runtime's object-picking rules and timer semantics must match the
+  original. They are documented by the event programs, but must be implemented
+  carefully and tested.
+
+## Rules I followed
+
+- Never put game files in the repository.
+- Build tools are cross-platform shell + Rust; no PowerShell.
+- Do not guess game logic. Read the game's own event data and reproduce it.

@@ -1,0 +1,15 @@
+[package]
+name = "fusion-core"
+version = "0.1.0"
+edition = "2021"
+description = "Clickteam Fusion 2.5 game data model and runtime core used by the FNAC 3 recompilation"
+license = "MIT"
+
+[dependencies]
+serde = { workspace = true, optional = true, default-features = false, features = ["derive", "alloc"] }
+postcard = { version = "1", optional = true, features = ["alloc"] }
+
+[features]
+default = []
+serde = ["dep:serde"]
+pack = ["serde", "dep:postcard"]
