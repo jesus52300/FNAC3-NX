@@ -678,7 +678,7 @@ impl GameBuilder {
         let anim_off = r.u16()? as usize;
         let mov_off = r.u16()? as usize;
         let _version = r.i32()?;
-        let _ext_off = r.i16()?;
+        let ext_off = r.i16()?;
         let counter_off = r.u16()? as usize;
         let _flags = r.u16()?;
         // CTFAK and Anaconda both read this extra word and treat value 6 as
@@ -734,7 +734,79 @@ impl GameBuilder {
             let initial = r.i32()?;
             let minimum = r.i32()?;
             let maximum = r.i32()?;
-            def.counter = Some(CounterDef { initial, minimum, maximum, images: Vec::new() });
+            let mut counter = CounterDef { initial, minimum, maximum, ..CounterDef::default() };
+            // The display block follows the initial/min/max block. It holds
+            // the size, display type, flags, font and the digit image handles.
+            let display = counter_off + 14;
+            if display + 22 <= data.len() {
+                let mut dr = Reader::new(&data[display..]);
+                let _size = dr.i32()?;
+                counter.width = dr.i32()?;
+                counter.height = dr.i32()?;
+                let _player = dr.i16()?;
+                counter.display_type = dr.i16()?;
+                counter.flags = dr.i16()?;
+                counter.font = dr.i16()?;
+                if matches!(counter.display_type, 1 | 4) {
+                    let count = dr.i16().unwrap_or(0).max(0) as usize;
+                    for _ in 0..count {
+                        match dr.i16() {
+                            Ok(image) => counter.images.push(image),
+                            Err(_) => break,
+                        }
+                    }
+                }
+            }
+            def.counter = Some(counter);
+        }
+
+        // Text Blitter (txtblt.mfx) keeps a sprite-sheet font and its text in
+        // the extension data. The layout below matches the object data used by
+        // Clickteam's Text Blitter; 20 bytes of extension headers come first.
+        let ext_off = ext_off.max(0) as usize;
+        if def.object_type == 33 && ext_off > 0 && ext_off + 20 < data.len() {
+            let base = ext_off + 20;
+            if base + 1470 <= data.len() {
+                let slice = &data[base..];
+                let u16_at = |at: usize| -> u16 {
+                    u16::from_le_bytes([slice[at], slice[at + 1]])
+                };
+                let i32_at = |at: usize| -> i32 {
+                    i32::from_le_bytes([
+                        slice[at],
+                        slice[at + 1],
+                        slice[at + 2],
+                        slice[at + 3],
+                    ])
+                };
+                let text_end = (140 + 1024).min(slice.len());
+                let text_raw = &slice[140..text_end];
+                let text_len = text_raw.iter().position(|b| *b == 0).unwrap_or(text_raw.len());
+                let text = String::from_utf8_lossy(&text_raw[..text_len]).to_string();
+                let map_end = (1470 + 256).min(slice.len());
+                let map_raw = &slice[1470..map_end];
+                let map_len = map_raw.iter().position(|b| *b == 0).unwrap_or(map_raw.len());
+                let charmap = String::from_utf8_lossy(&map_raw[..map_len]).to_string();
+                def.text_blitter = Some(TextBlitterDef {
+                    width: u16_at(4) as i32,
+                    height: u16_at(6) as i32,
+                    text,
+                    char_width: i32_at(1424),
+                    char_height: i32_at(1428),
+                    x_spacing: i32_at(1432),
+                    y_spacing: i32_at(1436),
+                    char_offset: i32_at(1440),
+                    image_width: i32_at(1444),
+                    image_height: i32_at(1448),
+                    image_offset_x: i32_at(1452),
+                    image_offset_y: i32_at(1456),
+                    flags: i32_at(1460),
+                    image: u16_at(1468),
+                    charmap,
+                    horizontal_align: 0,
+                    vertical_align: 0,
+                });
+            }
         }
         Ok(())
     }

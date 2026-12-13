@@ -199,8 +199,9 @@ fn main() -> ExitCode {
         if std::env::var_os("FNAC_DEBUG_SPRITES").is_some() {
             for s in sprites.iter().take(n) {
                 println!(
-                    "SPR {} {} {} {} {} {} {}",
-                    s.image, s.x, s.y, s.width, s.height, s.alpha, s.mode
+                    "SPR {} {} {} {} {} {} {} {} {} {} {}",
+                    s.image, s.x, s.y, s.width, s.height, s.alpha, s.mode,
+                    s.u0, s.v0, s.u1, s.v1
                 );
             }
             println!("visible instances:");

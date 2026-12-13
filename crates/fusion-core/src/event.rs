@@ -621,6 +621,20 @@ impl<'a> Runtime<'a> {
                     }
                 }
             }
+            // Text Blitter: 80 sets the string, 129 appends to it. The text is
+            // stored per instance and drawn from the object's glyph sheet.
+            (33, 80) | (33, 129) => {
+                let value = self.param_text(&action.params, 0).unwrap_or_default();
+                for h in targets {
+                    if let Some(i) = self.instance_mut(h) {
+                        if action.num == 129 {
+                            i.text.push_str(&value);
+                        } else {
+                            i.text = value.clone();
+                        }
+                    }
+                }
+            }
             // Counter debug cleanup action used on the hidden debug counters.
             (7, 24) => {}
             // 2/15 StopAnimation, 2/16 StartAnimation. Start only clears the

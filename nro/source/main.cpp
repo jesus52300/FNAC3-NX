@@ -52,6 +52,7 @@ struct FnacSprite {
     uint8_t pad;
     int32_t x, y, width, height;
     uint32_t mode;  // 0 normal, 1 additive, 2 subtractive
+    float u0, v0, u1, v1;  // source rectangle in the texture
 };
 
 int fnac_init(const uint8_t* data, size_t len, int32_t start_frame);
@@ -512,10 +513,10 @@ static void ndc(float px, float py, float* ox, float* oy) {
     *oy = 1.0f - ((g_offY + py * g_scale) / FB_HEIGHT) * 2.0f;
 }
 
-static int emit_quad(Vtx* verts, float x0, float y0, float x1, float y1, float u1, float v1,
-                     uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+static int emit_quad(Vtx* verts, float x0, float y0, float x1, float y1, float u0, float v0,
+                     float u1, float v1, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     float p[4][2] = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
-    float uv[4][2] = {{0, 0}, {u1, 0}, {u1, v1}, {0, v1}};
+    float uv[4][2] = {{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}};
     int order[6] = {0, 1, 2, 0, 2, 3};
     for (int k = 0; k < 6; k++) {
         int c = order[k];
@@ -718,7 +719,7 @@ int main(int argc, char** argv) {
 
         // Background over the game area.
         vn += emit_quad(verts + vn, g_offX, g_offY, g_offX + g_gameW * g_scale,
-                        g_offY + g_gameH * g_scale, 1.0f, 1.0f, br, bg, bb, 255);
+                        g_offY + g_gameH * g_scale, 0.0f, 0.0f, 1.0f, 1.0f, br, bg, bb, 255);
         int bg_vertices = vn;
 
         int drawn = 0;
@@ -728,21 +729,20 @@ int main(int argc, char** argv) {
         for (size_t i = 0; i < count; i++) {
             FnacSprite& s = sprites[i];
             if (s.image >= g_assetCount || !g_tex[s.image].ready) continue;
-            float u1 = (float)s.width / (float)g_tex[s.image].width;
-            float v1 = (float)s.height / (float)g_tex[s.image].height;
             quad_start[drawn] = vn;
             quad_image[drawn] = s.image;
             quad_mode[drawn] = s.mode < 3 ? (int)s.mode : 0;
             emit_quad(verts + vn, (float)s.x, (float)s.y, (float)(s.x + s.width),
-                      (float)(s.y + s.height), u1, v1, 255, 255, 255, s.alpha);
+                      (float)(s.y + s.height), s.u0, s.v0, s.u1, s.v1,
+                      255, 255, 255, s.alpha);
             vn += 6;
             drawn++;
         }
 
         // Cursor.
         int cursor_start = vn;
-        emit_quad(verts + vn, g_mouseX - 6, g_mouseY - 6, g_mouseX + 6, g_mouseY + 6, 1.0f, 1.0f,
-                  255, 220, 40, 210);
+        emit_quad(verts + vn, g_mouseX - 6, g_mouseY - 6, g_mouseX + 6, g_mouseY + 6,
+                  0.0f, 0.0f, 1.0f, 1.0f, 255, 220, 40, 210);
         vn += 6;
 
         int slot = dkQueueAcquireImage(g_queue, g_swapchain);

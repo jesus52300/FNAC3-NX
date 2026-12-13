@@ -100,6 +100,7 @@ pub struct ObjectDef {
     pub strings: Vec<String>,
     pub movements: Vec<Movement>,
     pub counter: Option<CounterDef>,
+    pub text_blitter: Option<TextBlitterDef>,
     pub backdrop: Option<BackdropDef>,
     /// Raw ObjectCommon payload. Kept so later passes can read fields this
     /// version does not model yet, without needing the EXE again.
@@ -146,7 +147,43 @@ pub struct CounterDef {
     pub initial: i32,
     pub minimum: i32,
     pub maximum: i32,
+    /// Display width and height in pixels.
+    pub width: i32,
+    pub height: i32,
+    /// 0 hidden, 1 numbers, 2 vertical bar, 3 horizontal bar, 4 animation, 5 text.
+    pub display_type: i16,
+    /// Low nibble: integer digits. Bit 8: inverse. Bit 11: pad with zeros.
+    pub flags: i16,
+    pub font: i16,
+    /// Image handles for `0..9 - + . e` when display_type is numbers.
     pub images: Vec<i16>,
+}
+
+/// Clickteam `txtblt.mfx` object data. The text is drawn from one sprite-sheet
+/// image: each glyph is `char_width` by `char_height` pixels.
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct TextBlitterDef {
+    pub width: i32,
+    pub height: i32,
+    pub text: String,
+    pub char_width: i32,
+    pub char_height: i32,
+    pub x_spacing: i32,
+    pub y_spacing: i32,
+    pub char_offset: i32,
+    /// Image handle of the glyph sheet.
+    pub image: u16,
+    pub image_width: i32,
+    pub image_height: i32,
+    pub image_offset_x: i32,
+    pub image_offset_y: i32,
+    /// Bit 5 word wrap, bit 6 multiline, bit 8 variable width.
+    pub flags: i32,
+    /// Characters in glyph-sheet order.
+    pub charmap: String,
+    pub horizontal_align: i32,
+    pub vertical_align: i32,
 }
 
 #[derive(Debug, Clone, Default)]

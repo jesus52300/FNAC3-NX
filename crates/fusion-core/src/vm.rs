@@ -44,6 +44,8 @@ pub struct ObjectInstance {
     pub strings: Vec<String>,
     pub flags: u32,
     pub counter: i32,
+    /// Text Blitter string. Defaults to the object data and changes with 33/80.
+    pub text: String,
     pub alpha: i32,
     /// Animation stopped by action 2/15 (2/16 starts it again).
     pub anim_stopped: bool,
@@ -84,6 +86,12 @@ pub struct Sprite {
     pub height: i32,
     /// 0 normal, 1 additive ink, 2 subtractive ink.
     pub mode: u32,
+    /// Source rectangle in the texture, normalized 0..1. Text glyphs use a
+    /// sub-rectangle of the font sheet; normal sprites use the whole texture.
+    pub u0: f32,
+    pub v0: f32,
+    pub u1: f32,
+    pub v1: f32,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -147,11 +155,20 @@ pub struct Runtime<'a> {
     /// Layers the frame editor put each object on. A runtime-created object
     /// with no parent inherits its object's editor layer, not layer 0.
     default_layers: Vec<(u16, i16)>,
+    /// Image handle (what animations store) to image bank index (what the
+    /// renderer and asset pack use). They are not the same number.
+    image_by_handle: BTreeMap<u16, usize>,
     ticks: u64,
 }
 
 impl<'a> Runtime<'a> {
     pub fn new(game: &'a Game) -> Self {
+        let mut image_by_handle = BTreeMap::new();
+        for (index, image) in game.images.iter().enumerate() {
+            if image.handle <= u16::MAX as u32 {
+                image_by_handle.insert(image.handle as u16, index);
+            }
+        }
         let mut globals = Vec::new();
         for g in &game.global_values {
             globals.push(match g.value {
@@ -201,6 +218,7 @@ impl<'a> Runtime<'a> {
             value_counts,
             string_counts,
             default_layers: Vec::new(),
+            image_by_handle,
             ticks: 0,
         }
     }
@@ -277,6 +295,10 @@ impl<'a> Runtime<'a> {
                 strings,
                 flags: 0,
                 counter: def.and_then(|d| d.counter.as_ref()).map(|c| c.initial).unwrap_or(0),
+                text: def
+                    .and_then(|d| d.text_blitter.as_ref())
+                    .map(|t| t.text.clone())
+                    .unwrap_or_default(),
                 alpha: 255,
                 anim_stopped: false,
                 force_frame: false,
@@ -299,18 +321,35 @@ impl<'a> Runtime<'a> {
         }
     }
 
+    /// Map an image handle from the game data to the image bank index used by
+    /// the asset pack. Animation frames and backdrop images store handles.
+    pub fn image_index(&self, handle: u16) -> Option<usize> {
+        self.image_by_handle.get(&handle).copied()
+    }
+
     /// First picture of an object: its backdrop image, or animation 0 / frame 0.
     fn initial_image(&self, def: &crate::model::ObjectDef) -> (u16, i32, i32, i32, i32) {
         if let Some(bd) = &def.backdrop {
-            return (bd.image.max(0) as u16, 0, 0, bd.width, bd.height);
+            if bd.image < 0 {
+                return (0, 0, 0, bd.width, bd.height);
+            }
+            let index = self.image_index(bd.image as u16).unwrap_or(0) as u16;
+            return (index, 0, 0, bd.width, bd.height);
         }
-        let image = def
+        if let Some(counter) = &def.counter {
+            return (0, 0, 0, counter.width, counter.height);
+        }
+        if let Some(text) = &def.text_blitter {
+            return (0, 0, 0, text.width, text.height);
+        }
+        let handle = def
             .animations
             .first()
             .and_then(|a| a.directions.first())
             .and_then(|d| d.frames.first())
             .copied()
             .unwrap_or(0);
+        let image = self.image_index(handle).unwrap_or(0) as u16;
         let img = self.game.images.get(image as usize);
         (
             image,
@@ -376,7 +415,8 @@ impl<'a> Runtime<'a> {
         let def = self.object_def(object_info)?;
         let anim = def.animations.iter().find(|a| a.index == animation)?;
         let dir = anim.directions.get(direction as usize)?;
-        let image = *dir.frames.get(frame as usize).or_else(|| dir.frames.first())?;
+        let handle = *dir.frames.get(frame as usize).or_else(|| dir.frames.first())?;
+        let image = self.image_index(handle)? as u16;
         let img = self.game.images.get(image as usize)?;
         Some((image, img.hot_x as i32, img.hot_y as i32, img.width as i32, img.height as i32))
     }
@@ -448,6 +488,11 @@ impl<'a> Runtime<'a> {
             strings,
             flags: 0,
             counter: def.counter.as_ref().map(|c| c.initial).unwrap_or(0),
+            text: def
+                .text_blitter
+                .as_ref()
+                .map(|t| t.text.clone())
+                .unwrap_or_default(),
             alpha: 255,
             anim_stopped: false,
             force_frame: false,
@@ -497,14 +542,9 @@ impl<'a> Runtime<'a> {
             if !inst.visible || inst.width <= 0 || inst.height <= 0 {
                 continue;
             }
-            // Only quick backdrops, backdrops, actives and text draw a
-            // sprite. Counters draw digits, and extension objects have no
-            // picture of their own; drawing their placeholder image produces
-            // white squares.
+            // Only quick backdrops, backdrops, actives and strings draw a
+            // sprite. Counters and Text Blitter objects draw glyphs.
             let Some(def) = self.object_def(inst.object_info) else { continue };
-            if !matches!(def.object_type, 0 | 1 | 2 | 3) {
-                continue;
-            }
             // Ink effect from the object header. Fusion's numbers (Anaconda
             // INK_EFFECTS): 1 semi-transparent, 9 add, 11 subtract.
             // The semi-transparent parameter runs 0 (opaque) to 128 (invisible).
@@ -518,19 +558,179 @@ impl<'a> Runtime<'a> {
             } else if def.ink_effect == 11 {
                 mode = 2;
             }
-            out[n] = Sprite {
-                image: inst.image,
-                alpha: alpha as u8,
-                _pad: 0,
-                x: inst.x - inst.offset_x,
-                y: inst.y - inst.offset_y,
-                width: inst.width,
-                height: inst.height,
-                mode,
-            };
-            n += 1;
+            if def.object_type == 7 {
+                self.push_counter(inst, def, alpha, mode, out, &mut n);
+                continue;
+            }
+            if def.object_type == 33 {
+                self.push_text(inst, def, alpha, mode, out, &mut n);
+                continue;
+            }
+            if !matches!(def.object_type, 0 | 1 | 2 | 3) {
+                continue;
+            }
+            if n < out.len() {
+                out[n] = Sprite {
+                    image: inst.image,
+                    alpha: alpha as u8,
+                    _pad: 0,
+                    x: inst.x - inst.offset_x,
+                    y: inst.y - inst.offset_y,
+                    width: inst.width,
+                    height: inst.height,
+                    mode,
+                    u0: 0.0,
+                    v0: 0.0,
+                    u1: 1.0,
+                    v1: 1.0,
+                };
+                n += 1;
+            }
         }
         n
+    }
+
+    fn push_counter(
+        &self,
+        inst: &ObjectInstance,
+        def: &ObjectDef,
+        alpha: i32,
+        mode: u32,
+        out: &mut [Sprite],
+        n: &mut usize,
+    ) {
+        let Some(counter) = &def.counter else { return };
+        if counter.display_type != 1 || counter.images.len() < 10 {
+            return;
+        }
+        let value = inst.counter.clamp(counter.minimum, counter.maximum);
+        let mut text = alloc::format!("{}", value);
+        let pad = (counter.flags & 0x0F) as usize;
+        if counter.flags & 0x0800 != 0 && pad > 0 {
+            let digits = text.trim_start_matches('-');
+            if digits.len() < pad {
+                let mut padded = String::new();
+                if text.starts_with('-') {
+                    padded.push('-');
+                }
+                for _ in digits.len()..pad {
+                    padded.push('0');
+                }
+                padded.push_str(digits);
+                text = padded;
+            }
+        }
+        let glyphs: Vec<Sprite> = text
+            .chars()
+            .filter_map(|ch| {
+                let index = match ch {
+                    '0'..='9' => ch as usize - '0' as usize,
+                    '-' => 10,
+                    '+' => 11,
+                    '.' => 12,
+                    'e' | 'E' => 13,
+                    _ => return None,
+                };
+                let handle = *counter.images.get(index)? as u16;
+                let image = self.image_index(handle)? as u16;
+                let img = self.game.images.get(image as usize)?;
+                Some(Sprite {
+                    image,
+                    alpha: alpha as u8,
+                    _pad: 0,
+                    x: 0,
+                    y: 0,
+                    width: img.width as i32,
+                    height: img.height as i32,
+                    mode,
+                    u0: 0.0,
+                    v0: 0.0,
+                    u1: 1.0,
+                    v1: 1.0,
+                })
+            })
+            .collect();
+        let total: i32 = glyphs.iter().map(|s| s.width).sum();
+        let mut x = if counter.width > 0 {
+            inst.x + (counter.width - total).max(0)
+        } else {
+            inst.x
+        };
+        for mut glyph in glyphs {
+            if *n >= out.len() {
+                break;
+            }
+            glyph.x = x;
+            glyph.y = inst.y;
+            out[*n] = glyph;
+            *n += 1;
+            x += out[*n - 1].width;
+        }
+    }
+
+    fn push_text(
+        &self,
+        inst: &ObjectInstance,
+        def: &ObjectDef,
+        alpha: i32,
+        mode: u32,
+        out: &mut [Sprite],
+        n: &mut usize,
+    ) {
+        let Some(text) = &def.text_blitter else { return };
+        if inst.text.is_empty() {
+            return;
+        }
+        let Some(atlas) = self.image_index(text.image) else { return };
+        let Some(atlas_img) = self.game.images.get(atlas) else { return };
+        let cw = text.char_width.max(1);
+        let ch = text.char_height.max(1);
+        let sheet_w = text.image_width.max(cw);
+        let aw = atlas_img.width.max(1) as f32;
+        let ah = atlas_img.height.max(1) as f32;
+        let wrap = text.flags & 32 != 0;
+        let mut x = 0;
+        let mut y = 0;
+        for raw in inst.text.chars() {
+            if raw == '\r' {
+                continue;
+            }
+            if raw == '\n' {
+                x = 0;
+                y += ch + text.y_spacing;
+                continue;
+            }
+            if wrap && text.width > 0 && x + cw > text.width {
+                x = 0;
+                y += ch + text.y_spacing;
+            }
+            let code = (raw as u32 as u8).wrapping_sub(text.char_offset as u8);
+            let Some(ci) = text.charmap.as_bytes().iter().position(|c| *c == code) else {
+                x += cw + text.x_spacing;
+                continue;
+            };
+            let ci = ci as i32;
+            let sx = (ci * cw) % sheet_w + text.image_offset_x;
+            let sy = ((ci * cw) / sheet_w) * ch + text.image_offset_y;
+            if *n < out.len() && sx >= 0 && sy >= 0 {
+                out[*n] = Sprite {
+                    image: atlas as u16,
+                    alpha: alpha as u8,
+                    _pad: 0,
+                    x: inst.x + x,
+                    y: inst.y + y,
+                    width: cw,
+                    height: ch,
+                    mode,
+                    u0: sx as f32 / aw,
+                    v0: sy as f32 / ah,
+                    u1: (sx + cw) as f32 / aw,
+                    v1: (sy + ch) as f32 / ah,
+                };
+                *n += 1;
+            }
+            x += cw + text.x_spacing;
+        }
     }
 
     fn advance_animations(&mut self) {
@@ -578,7 +778,6 @@ impl<'a> Runtime<'a> {
                     inst.finished_anim = inst.animation;
                 }
             }
-            inst.image = dir.frames[inst.frame as usize];
         }
         // Refresh hot spots and sizes for every instance.
         let handles: Vec<u16> = self.instances.iter().map(|i| i.handle).collect();
