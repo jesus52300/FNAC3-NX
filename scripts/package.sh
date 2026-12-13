@@ -20,7 +20,7 @@ if [ ! -f "$EXE" ]; then
 fi
 
 cd "$ROOT"
-./scripts/decompile.sh "$EXE" --out work --no-sounds
+./scripts/decompile.sh "$EXE" --out work
 ./scripts/build-nro.sh
 
 SD="$ROOT/dist/sd/switch/fnac3"
@@ -28,6 +28,9 @@ mkdir -p "$SD"
 cp "$ROOT/dist/fnac3recomp.nro" "$SD/fnac3recomp.nro"
 cp "$ROOT/work/game.fnac" "$SD/game.fnac"
 cp "$ROOT/work/assets.fnac" "$SD/assets.fnac"
+if [ -f "$ROOT/work/sounds.fnac" ]; then
+    cp "$ROOT/work/sounds.fnac" "$SD/sounds.fnac"
+fi
 
 echo
 echo "ready: $SD"

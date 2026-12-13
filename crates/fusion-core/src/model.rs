@@ -348,4 +348,9 @@ pub struct SoundRef {
     pub name: String,
     pub format: String,
     pub file: String,
+    /// Length of the sample in milliseconds, read from the Ogg Vorbis granule
+    /// positions. The event engine uses it to know when a sample stops; the
+    /// audio bytes live in `sounds.fnac`, not in the packed IR.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub duration_ms: f64,
 }

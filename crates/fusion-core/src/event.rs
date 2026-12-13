@@ -115,7 +115,7 @@ impl<'a> Runtime<'a> {
         if start {
             self.start_pass = true;
         }
-        for group in groups {
+        for (index, group) in groups.iter().enumerate() {
             if self.quit || self.frame_jump.is_some() {
                 break;
             }
@@ -131,12 +131,14 @@ impl<'a> Runtime<'a> {
             {
                 continue;
             }
+            self.current_event = index as u64;
             self.run_event(group);
         }
         if start {
             self.start_pass = false;
         }
         self.events_once.clear();
+        self.clear_due_timers();
         // AnimationFinished is an event that happened during this pass. Every
         // condition may read it, so clear it only after the whole pass.
         for inst in &mut self.instances {
@@ -152,7 +154,7 @@ impl<'a> Runtime<'a> {
         let groups: &'a [EventGroup] = &frame.events;
         let saved = self.loop_name.take();
         self.loop_name = Some(String::from(name));
-        for group in groups {
+        for (index, group) in groups.iter().enumerate() {
             if self.quit || self.frame_jump.is_some() {
                 break;
             }
@@ -174,6 +176,7 @@ impl<'a> Runtime<'a> {
             if !is_loop {
                 continue;
             }
+            self.current_event = index as u64;
             self.run_event(group);
         }
         self.loop_name = saved;
@@ -468,7 +471,15 @@ impl<'a> Runtime<'a> {
                     }
                 }
             }
-            // Sound conditions are false while the port is silent.
+            // Sound object: "a sample is playing". The parameter stores the
+            // sound handle, its flags word and the sample name.
+            (-2, -1) => {
+                let (handle, flags, name) = self.sound_param(&cond.params, 0);
+                let _ = flags;
+                self.sound_playing(handle, &name)
+            }
+            // Other sound conditions need channel or music state that the
+            // engine does not model yet.
             (-2, _) => false,
             (-6, -9) => self.any_key_pressed(),
             (-6, -2) => {
@@ -534,8 +545,11 @@ impl<'a> Runtime<'a> {
         })
     }
 
-    fn first_time_once(&mut self, cond: &Condition) -> bool {
-        let key = ((cond.object_info as u32) << 16) | cond.num as u16 as u32;
+    /// "Run this event once": Fusion latches each event separately for one
+    /// pass, so the key is the event's position in the frame, not the
+    /// condition's object.
+    fn first_time_once(&mut self, _cond: &Condition) -> bool {
+        let key = self.current_event;
         if self.events_once.contains(&key) {
             false
         } else {
@@ -824,8 +838,27 @@ impl<'a> Runtime<'a> {
                 let value = self.param_text(&action.params, 1).unwrap_or_default();
                 self.ini_set(&key, &value);
             }
-            // Sound: the port is silent for now. The actions still count as
-            // handled so event flow matches the game.
+            // Sound object: play a sample on a free channel.
+            (-2, 11) => {
+                let (handle, _flags, name) = self.sound_param(&action.params, 0);
+
+                // The second word of the sample parameter is 8 or 0 in this
+                // game. Its meaning (loop? priority?) is not documented, so a
+                // play is one pass for now.
+                self.play_sound(handle, &name, 0);
+            }
+            // Stop the named sample (or every sample when it is not named).
+            (-2, 12) => {
+                let (handle, _, name) = self.sound_param(&action.params, 0);
+                if handle > 0 || !name.is_empty() {
+                    self.stop_sound(handle, &name);
+                } else {
+                    self.stop_all_sounds();
+                }
+            }
+            (-2, 15) => self.stop_all_sounds(),
+            // Other sound actions need channel, volume or frequency state that
+            // the engine does not model yet.
             (-2, _) => {}
             // Window title (Window Control object).
             (36, 98) => {}
@@ -1120,6 +1153,26 @@ impl<'a> Runtime<'a> {
 
     fn param_ints(&self, params: &[Param], index: usize) -> Option<Vec<i32>> {
         params.get(index).map(|p| p.ints.clone())
+    }
+
+    /// A Sound object parameter: `(sound handle, flags word, sample name)`.
+    /// Fusion stores the name as a string item and the handle and a 0/8 word
+    /// as integers; the name is the reliable part.
+    fn sound_param(&self, params: &[Param], _index: usize) -> (u32, i32, String) {
+        for p in params {
+            let mut name = p.text.clone().unwrap_or_default();
+            if name.is_empty() {
+                if let Some(e) = &p.expr {
+                    name = e.items.first().and_then(|i| i.text.clone()).unwrap_or_default();
+                }
+            }
+            if !p.ints.is_empty() || !name.is_empty() {
+                let handle = p.ints.first().copied().unwrap_or(0).max(0) as u32;
+                let flags = p.ints.get(1).copied().unwrap_or(0);
+                return (handle, flags, name);
+            }
+        }
+        (0, 0, String::new())
     }
 
     fn param_text(&self, params: &[Param], index: usize) -> Option<String> {

@@ -188,6 +188,21 @@ fn main() -> ExitCode {
         let mut sprites = vec![fusion_core::vm::Sprite::default(); 512];
         let n = rt.collect_sprites(&mut sprites);
         println!("sprites:   {}", n);
+        println!("sounds:    {} playing ({} plays requested)", rt.channels.len(), rt.sound_plays.len());
+        if std::env::var_os("FNAC_DEBUG_SOUNDS").is_some() {
+            for (h, name) in rt.sound_plays.iter().take(16) {
+                let known = game.sounds.iter().any(|s| s.handle == *h || s.name == *name);
+                println!("  play {:4} {:?} known={}", h, name, known);
+            }
+        }
+        for c in rt.channels.iter().take(6) {
+            println!(
+                "  {:4} {:32} {:8.0} ms left",
+                c.handle,
+                c.name,
+                (c.end_ms - rt.time_ms).max(0.0)
+            );
+        }
         for s in sprites.iter().take(n.min(8)) {
             println!(
                 "  image {:4} at ({:5},{:5}) {}x{} alpha {}",

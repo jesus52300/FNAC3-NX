@@ -94,6 +94,24 @@ pub struct Sprite {
     pub v1: f32,
 }
 
+/// One playing sample on the Fusion Sound object. The audio itself is decoded
+/// by the Switch frontend from `sounds.fnac`; this keeps the state the events
+/// read: which sample plays, when it ends and how many loops are left.
+#[derive(Debug, Clone)]
+pub struct SoundChannel {
+    /// Sound handle from the game data (0 when only the name is known).
+    pub handle: u32,
+    pub name: String,
+    /// Length of one play in milliseconds.
+    pub duration_ms: f64,
+    /// Time in milliseconds when the current play ends.
+    pub end_ms: f64,
+    /// Repeats left: -1 = loop forever, 0 = stop after this play.
+    pub loops_left: i32,
+    /// 0-100, from the volume actions. The frontend applies it.
+    pub volume: i32,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct OpKey {
     pub object_type: i16,
@@ -136,10 +154,21 @@ pub struct Runtime<'a> {
     pub timer_fired: Vec<(i16, f64, u64)>,
     /// "Every N ms" conditions: interval and next due time.
     pub timer_every: Vec<(f64, f64)>,
+    /// Named timers an event checked in this pass.
+    pub timer_hit: Vec<String>,
     /// Active state of the frame's event groups, by group id.
     pub group_active: BTreeMap<u16, bool>,
+    /// Playing samples. Channels live across frames, like the original
+    /// runtime, so music started in one frame keeps playing in the next.
+    pub channels: Vec<SoundChannel>,
+    /// Every sample the events asked to play: `(handle, name)`. Used by the
+    /// debug report to show which names matched a bank entry.
+    pub sound_plays: Vec<(u32, String)>,
+
     pub start_pass: bool,
-    pub events_once: Vec<u32>,
+    pub events_once: Vec<u64>,
+    /// Position of the event that is running now, for "run this event once".
+    pub current_event: u64,
     /// Fast loop state: current loop name, its index, and a nesting guard.
     pub loop_name: Option<String>,
     pub loop_indices: BTreeMap<String, i32>,
@@ -206,9 +235,14 @@ impl<'a> Runtime<'a> {
             frame_time_ms: 0.0,
             timer_fired: Vec::new(),
             timer_every: Vec::new(),
+            timer_hit: Vec::new(),
             group_active: BTreeMap::new(),
+            channels: Vec::new(),
+            sound_plays: Vec::new(),
+
             start_pass: false,
             events_once: Vec::new(),
+            current_event: 0,
             loop_name: None,
             loop_indices: BTreeMap::new(),
             loop_depth: 0,
@@ -390,6 +424,7 @@ impl<'a> Runtime<'a> {
         self.prev_keys_down = self.keys_down;
         self.time_ms += 1000.0 / self.game.meta.frame_rate.max(1) as f64;
         self.frame_time_ms += 1000.0 / self.game.meta.frame_rate.max(1) as f64;
+        self.update_sounds();
         self.advance_animations();
         self.run_events(false);
         self.mouse_left_pressed = false;
@@ -877,14 +912,31 @@ impl<'a> Runtime<'a> {
         self.keys_down.get(code).copied().unwrap_or(false)
     }
 
-    /// One-shot named timer: created by "fire event after", true once when due.
+    /// One-shot named timer: created by "fire event after", true when due.
+    ///
+    /// The timer is not cleared here. Fusion queues the timer event for the
+    /// whole pass, so every event that checks the same name sees it in the
+    /// same tick; `clear_due_timers` removes it when the pass ends.
     pub fn timer_due(&mut self, name: &str) -> bool {
         let now = self.time_ms;
-        let Some(pos) = self.timers.iter().position(|(n, due)| n == name && *due <= now) else {
+        if !self.timers.iter().any(|(n, due)| n == name && *due <= now) {
             return false;
-        };
-        self.timers.remove(pos);
+        }
+        if !self.timer_hit.iter().any(|n| n == name) {
+            self.timer_hit.push(String::from(name));
+        }
         true
+    }
+
+    /// Remove the timers that fired during the pass that just ended. Only the
+    /// timers an event actually checked are removed, so a timer added late in
+    /// a pass still fires for the events after it and on the next pass.
+    pub fn clear_due_timers(&mut self) {
+        if self.timer_hit.is_empty() {
+            return;
+        }
+        let hits = core::mem::take(&mut self.timer_hit);
+        self.timers.retain(|(n, _)| !hits.iter().any(|h| h == n));
     }
 
     pub fn add_timer(&mut self, name: String, delay_ms: f64) {
@@ -901,6 +953,108 @@ impl<'a> Runtime<'a> {
 
     pub fn ticks(&self) -> u64 {
         self.ticks
+    }
+
+    /// Sound handle and length for a sample the events name by string.
+    pub fn sound_info(&self, handle: u32, name: &str) -> Option<(u32, f64)> {
+        if handle > 0 {
+            if let Some(s) = self.game.sounds.iter().find(|s| s.handle == handle) {
+                return Some((s.handle, s.duration_ms));
+            }
+        }
+        let lower = name.to_lowercase();
+        self.game
+            .sounds
+            .iter()
+            .find(|s| s.name.to_lowercase() == lower)
+            .map(|s| (s.handle, s.duration_ms))
+    }
+
+    /// Start a sample. `loops` is the repeat count from the game data: 0 plays
+    /// it once, a positive number repeats it, a negative number loops forever.
+    /// A new play of the same sample replaces the old one.
+    pub fn play_sound(&mut self, handle: u32, name: &str, loops: i32) -> bool {
+        self.sound_plays.push((handle, String::from(name)));
+        let Some((handle, duration_ms)) = self.sound_info(handle, name) else {
+            return false;
+        };
+        if duration_ms <= 0.0 {
+            return false;
+        }
+        self.stop_sound(handle, name);
+        let channel = SoundChannel {
+            handle,
+            name: self
+                .game
+                .sounds
+                .iter()
+                .find(|s| s.handle == handle)
+                .map(|s| s.name.clone())
+                .unwrap_or_else(|| String::from(name)),
+            duration_ms,
+            end_ms: self.time_ms + duration_ms,
+            loops_left: loops,
+            volume: 100,
+        };
+        self.channels.push(channel);
+        true
+    }
+
+    pub fn stop_sound(&mut self, handle: u32, name: &str) {
+        let lower = name.to_lowercase();
+        self.channels.retain(|c| {
+            if handle > 0 {
+                c.handle != handle
+            } else if !lower.is_empty() {
+                c.name.to_lowercase() != lower
+            } else {
+                false
+            }
+        });
+    }
+
+    pub fn stop_all_sounds(&mut self) {
+        self.channels.clear();
+    }
+
+    /// "A sample is playing": matches the named sample, or any sample when
+    /// the events give no sample.
+    pub fn sound_playing(&self, handle: u32, name: &str) -> bool {
+        if handle == 0 && name.is_empty() {
+            return !self.channels.is_empty();
+        }
+        let lower = name.to_lowercase();
+        self.channels.iter().any(|c| {
+            if handle > 0 {
+                c.handle == handle
+            } else {
+                c.name.to_lowercase() == lower
+            }
+        })
+    }
+
+    /// Advance the sample clock: end samples, start their next loop, drop the
+    /// finished ones. Runs before the events, so a sample that ends this tick
+    /// is already stopped when they test it.
+    pub fn update_sounds(&mut self) {
+        let now = self.time_ms;
+        let mut i = 0;
+        while i < self.channels.len() {
+            if now < self.channels[i].end_ms {
+                i += 1;
+                continue;
+            }
+            let channel = &mut self.channels[i];
+            if channel.loops_left == 0 {
+                self.channels.remove(i);
+                continue;
+            }
+            if channel.loops_left > 0 {
+                channel.loops_left -= 1;
+            }
+            channel.end_ms = now + channel.duration_ms;
+            i += 1;
+        }
     }
 
     /// True on the single tick when the frame timer reaches `ms`. Every event

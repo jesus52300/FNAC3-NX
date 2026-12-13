@@ -4,6 +4,35 @@ Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`).
 
+## 2026-12-13 — Milestone 9 step 1: sound bank and real sample state
+
+- New `sounds.fnac` (19,971,922 bytes) holds the game's own Ogg Vorbis bytes,
+  138 samples. The packed IR keeps only the name, handle and **length in ms**,
+  read from the Vorbis sample rate and the last granule position. Lengths run
+  from 43 ms to 144.9 s (average 10.5 s).
+- The event engine now has real sample state: "play sample" (`-2/11`) starts a
+  channel, "stop sample" (`-2/12`) and "stop all" (`-2/15`) end it, and the
+  channel ends by itself after its measured length. "A sample is playing"
+  (`-2/-1`) reads that state. Channels survive frame changes, like the runtime.
+- Two engine bugs came out of this work, both now fixed:
+  1. **"Run this event once" (`-1/-6`) shared one latch per object and opcode.**
+     Two different events in the same pass blocked each other. Fusion latches
+     each event, so the key is now the event's position in the frame.
+  2. **A timer event (`-4/-6`) was consumed by the first condition that read
+     it.** The game starts several events from one timer name in the same
+     pass. The timer now stays for the whole pass and is removed at its end;
+     a timer added late in a pass still fires for the events after it.
+- Result on the real EXE: the Start route (frame 0 → 6AM → Theater Intro,
+  3,000 ticks) requests one sample, `Alarm Clock` (handle 8), and it matches a
+  bank entry. The Theater Intro still starts no music, because its start uses
+  sound actions that are not decoded yet (`-2/17`, `-2/18`, `-2/32`, `-2/33`).
+- Still open for sound: the Ogg decoder and the `audout` mixer in the NRO, the
+  meaning of the second word of the sample parameter (0 or 8), the channel,
+  music, volume and frequency actions, and the matching conditions.
+- Checks: `cargo build --release` passes; Menu (frame 4) 300 ticks: 0 missing
+  conditions, missing expression `-1/1`, `-1/10`, action `2/64`; `PACK_VERSION`
+  is 10, so `game.fnac` must be regenerated with the same build as the NRO.
+
 ## 2026-12-13 — Milestone 8 status and a fixed PC build
 
 - Counter digits and Text Blitter came in with commit `d23f0aa`. They are

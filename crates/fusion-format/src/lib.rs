@@ -13,6 +13,7 @@ pub mod image;
 pub mod parse;
 pub mod png;
 pub mod reader;
+pub mod soundbank;
 
 pub use parse::{decompile, DecompileOptions, DecompileReport, GameBuilder};
 

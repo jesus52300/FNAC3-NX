@@ -60,6 +60,9 @@ Actions:
 | `2/49` | set alterable string |
 | `2/61` | move to layer |
 | `7/80`, `7/81`, `7/82` | set / add / subtract counter |
+| `-2/11` | Sound: play a sample (one play for now) |
+| `-2/12` | Sound: stop the named sample |
+| `-2/15` | Sound: stop every sample |
 | `33/80` | Text Blitter: set text |
 | `33/129` | Text Blitter: append text |
 | `7/24` | counter: clear timer (recorded, no state change) |

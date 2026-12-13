@@ -92,6 +92,8 @@ pub struct DecompileReport {
     pub assets_written: usize,
     pub sounds: usize,
     pub sounds_written: usize,
+    /// Size of `sounds.fnac`, the audio bank the Switch frontend decodes.
+    pub sound_bank_bytes: u64,
     pub image_pixels: u64,
     pub warnings: Vec<String>,
     /// Every condition opcode used by the game, with its occurrence count.
@@ -121,6 +123,8 @@ pub struct GameBuilder {
     preview_images: Vec<(usize, image::RawImage)>,
     /// BC1/BC3 pack writer, created when assets are requested.
     asset_writer: Option<AssetWriter>,
+    /// Audio bytes for `sounds.fnac`.
+    sound_bank: Vec<crate::soundbank::SoundEntry>,
 }
 
 /// Open a Fusion EXE and return the game model plus a parse report.
@@ -161,6 +165,7 @@ pub fn decompile(path: &Path, opts: &DecompileOptions) -> Result<(Game, Decompil
         handles: Vec::new(),
         preview_images: Vec::new(),
         asset_writer: None,
+        sound_bank: Vec::new(),
     };
     builder.game.meta.build = build;
     builder.game.meta.runtime_version = runtime_version;
@@ -212,6 +217,7 @@ pub fn decompile(path: &Path, opts: &DecompileOptions) -> Result<(Game, Decompil
     if let Some(index) = opts.preview_frame {
         builder.write_preview(index)?;
     }
+    builder.write_sound_bank()?;
     Ok((builder.game, builder.report))
 }
 
@@ -1700,17 +1706,41 @@ impl GameBuilder {
                     }
                 }
             }
+            let duration_ms = crate::soundbank::ogg_duration_ms(audio).unwrap_or(0.0);
+            if self.opts.want_sounds {
+                self.sound_bank.push(crate::soundbank::SoundEntry {
+                    handle,
+                    name: name.clone(),
+                    data: audio.to_vec(),
+                });
+            }
             self.game.sounds.push(SoundRef {
                 handle,
                 name,
                 format: format.to_string(),
                 file: if wrote { file } else { String::new() },
+                duration_ms,
             });
         }
         self.report.sounds = self.game.sounds.len();
         Ok(())
     }
 
+
+    /// Write `sounds.fnac` with every sample's audio bytes. The IR keeps only
+    /// names and lengths, so the runtime can be built without audio code.
+    fn write_sound_bank(&mut self) -> Result<()> {
+        let Some(dir) = self.opts.assets_dir.clone() else { return Ok(()) };
+        if self.sound_bank.is_empty() {
+            return Ok(());
+        }
+        let path = dir.join("sounds.fnac");
+        match crate::soundbank::write(&path, &self.sound_bank) {
+            Ok(bytes) => self.report.sound_bank_bytes = bytes,
+            Err(e) => self.warn(format!("sounds.fnac: {}", e)),
+        }
+        Ok(())
+    }
 
     /// Image bank indices that the preview frame needs.
     fn preview_needed(&self) -> std::collections::BTreeSet<usize> {

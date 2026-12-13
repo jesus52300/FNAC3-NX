@@ -71,6 +71,12 @@ compared against the real game on hardware.
 
 ## Second change: audio
 
+**State: in progress.** `sounds.fnac` holds the 138 Ogg samples and the packed
+IR holds each sample's length. The engine runs `-2/11` play, `-2/12` stop,
+`-2/15` stop all and `-2/-1` is-playing with real timing. The NRO still has no
+decoder and no `audout` output, and the channel, music, volume, pan and
+frequency actions are not decoded.
+
 1. Decode the 138 Ogg Vorbis sounds at load or on first use.
 2. Add a mixer with the channels, volume, pan, loop and fade actions that the
    event data uses.
