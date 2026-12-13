@@ -1215,6 +1215,12 @@ impl GameBuilder {
             if consumed < body_end {
                 expr.raw = r.at()[consumed..body_end].to_vec();
             }
+            // Alterable value/string expressions carry their index in the
+            // last two payload bytes. Keep it so the runtime can read it.
+            if (object_type != -1 && (num == 16 || num == 19)) && expr.raw.len() >= 2 {
+                let n = expr.raw.len();
+                expr.index = Some(i16::from_le_bytes([expr.raw[n - 2], expr.raw[n - 1]]));
+            }
             items.push(expr);
             r.set_pos(body_end);
         }

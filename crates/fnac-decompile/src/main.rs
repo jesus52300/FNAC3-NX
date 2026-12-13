@@ -24,6 +24,8 @@ Options:
   --no-sounds       Skip sound extraction
   --max-images <n>  Decode only the first n images (debugging)
   --preview <n>     Compose frame n into preview.bin and preview.png
+  --run <ticks>     Run the event engine for n ticks and print a report
+  --start-frame <n> Frame to start the run on (default: 0)
   --ir-only         Do not write images or sounds
   -h, --help        Show this help"
     );
@@ -36,6 +38,8 @@ fn main() -> ExitCode {
     let mut out = PathBuf::from("work");
     let mut opts = DecompileOptions::default();
     let mut out_dir: Option<PathBuf> = None;
+    let mut run_ticks: Option<u64> = None;
+    let mut start_frame: usize = 0;
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -56,6 +60,19 @@ fn main() -> ExitCode {
                     .and_then(|v| v.parse::<usize>().ok())
                     .unwrap_or_else(|| usage());
                 opts.max_images = Some(n);
+            }
+            "--run" => {
+                run_ticks = Some(
+                    args.next()
+                        .and_then(|v| v.parse::<u64>().ok())
+                        .unwrap_or_else(|| usage()),
+                );
+            }
+            "--start-frame" => {
+                start_frame = args
+                    .next()
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or_else(|| usage());
             }
             "--ir-only" => {
                 opts.want_images = false;
@@ -118,6 +135,39 @@ fn main() -> ExitCode {
             println!("  - {}", w);
         }
     }
+    if let Some(ticks) = run_ticks {
+        let mut rt = fusion_core::vm::Runtime::new(&game);
+        if start_frame >= game.frames.len() {
+            eprintln!("error: frame {} does not exist", start_frame);
+            return ExitCode::FAILURE;
+        }
+        rt.enter_frame(start_frame);
+        let name = game.frames[start_frame].name.clone();
+        let mut done = 0u64;
+        while done < ticks && !rt.quit {
+            rt.tick();
+            done += 1;
+            if let Some(next) = rt.frame_jump.take() {
+                println!("tick {}: jump to frame {} ({})", done, next, game.frames[next].name);
+                rt.enter_frame(next);
+            }
+        }
+        println!();
+        println!("run:       frame {} \"{}\" for {} ticks", start_frame, name, done);
+        println!("instances: {}", rt.instances.len());
+        println!("events:    {} ran, {} conditions evaluated", rt.events_run, rt.conditions_evaluated);
+        println!("globals:   {:?}", rt.globals);
+        println!();
+        println!("{}", rt.missing_report());
+        println!("instances (handle object x y values flags):");
+        for inst in rt.instances.iter().take(16) {
+            println!(
+                "  {:5} {:6} {:6} {:6} {:?} {:08x}",
+                inst.handle, inst.object_info, inst.x, inst.y, inst.values, inst.flags
+            );
+        }
+    }
+
     if report.item_size_errors > 0 {
         println!("\n{} event items did not parse exactly.", report.item_size_errors);
         return ExitCode::FAILURE;

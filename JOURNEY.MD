@@ -4,6 +4,36 @@ Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`).
 
+## 2026-12-13 — Milestone 2 step 1: event engine runs the game's events
+
+- New `crates/fusion-core/src/event.rs` runs the real event program:
+  conditions filter picked instances, actions apply to the picked instances,
+  OR blocks are split, and deactivated/unknown opcodes are reported, never
+  guessed.
+- The opcode meanings and the comparison enum come from the Fusion 2.5
+  runtime definitions (Anaconda `mmfparser`, cross-checked with NebulaFD and
+  CTFAK). Comparison order is 0 `=`, 1 `<>`, 2 `<=`, 3 `<`, 4 `>=`, 5 `>`.
+- Implemented conditions: start of frame, always, compare two values,
+  compare global value (`-28`..`-33`), run once, OR markers, compare
+  alterable value, flag on/off, compare X/Y, collision/overlap, key pressed /
+  key held, timer event, counter value.
+- Implemented actions: alterable value set/add/subtract, flags, alterable
+  string, destroy, hide/show, change animation, direction, X, Y, position,
+  layer, counter set/add/subtract, fire timer event, jump frame, end app,
+  restart frame/app.
+- Expression evaluation covers constants, strings, frame size/number, timer
+  values, object count, object X/Y/edges/width/height, animation, direction,
+  alterable value/string, alpha, layer and counter value.
+- `fnac-decompile --run <ticks> --start-frame <n>` runs the engine headless
+  and prints coverage plus the live instance state.
+- Results on the real EXE: Start, Intro and Menu frames run without a panic.
+  Menu for 600 ticks: 4875 events, 99,306 conditions evaluated, and objects
+  receive alterable values and flags from the events (for example object 24
+  becomes `[1, 5, 0, 30, 0, 0, 14]`, flags `0x2`).
+- The IR now keeps the index of alterable value/string expressions, and the
+  runtime sizes each object's arrays from the highest index its events use
+  (the decompiler still does not read the editor defaults for most objects).
+
 ## 2026-12-13 — Milestone 1 verified on real hardware
 
 - The NRO ran on a real Switch (Atmosphere, hbmenu). It loaded

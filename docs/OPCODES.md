@@ -2,9 +2,67 @@
 
 Generated from the real v1.0.3 executable (Fusion build 287).
 
-`type/num` is the pair Fusion stores for each condition and action.
-Names will be filled from the runtime definition table when the event VM
-dispatcher is implemented; the counts order the work.
+## Implemented in the runtime
+
+Comparison codes used by every `compare` parameter:
+
+| code | meaning |
+| --- | --- |
+| 0 | `=` |
+| 1 | `<>` |
+| 2 | `<=` |
+| 3 | `<` |
+| 4 | `>=` |
+| 5 | `>` |
+
+Conditions:
+
+| type/num | meaning |
+| --- | --- |
+| `-3/-1` | start of frame |
+| `-1/-1` | always |
+| `-1/-3` | compare two general values |
+| `-1/-6` | run this event once |
+| `-1/-24` | OR |
+| `-1/-25` | OR (logical) |
+| `-1/-28` .. `-1/-33` | compare global value (`=`, `<>`, `<=`, `<`, `>=`, `>`) |
+| `-6/-1` | key pressed |
+| `-6/-2` | key held |
+| `-4/-6` | on timer event |
+| `2/-42`, `2/-27` | compare alterable value |
+| `2/-24`, `2/-25` | flag off / flag on |
+| `2/-17`, `2/-16` | compare X / compare Y |
+| `2/-14`, `2/-4` | collision / overlapping object |
+| `7/-81` | compare counter value |
+
+Actions:
+
+| type/num | meaning |
+| --- | --- |
+| `-3/2` | jump to frame |
+| `-3/4`, `-3/5`, `-3/6` | end app, restart app, restart frame |
+| `-4/1` | fire timer event after a delay |
+| `2/1`, `2/2`, `2/3` | set position, X, Y |
+| `2/17`, `2/23` | change animation, set direction |
+| `2/24`, `2/26`, `2/27` | destroy, hide, show |
+| `2/31`, `2/32`, `2/33` | set / add / subtract alterable value |
+| `2/35`, `2/36` | set flag on / off |
+| `2/49` | set alterable string |
+| `2/61` | move to layer |
+| `7/80`, `7/81`, `7/82` | set / add / subtract counter |
+
+Expressions: constants, strings, global value, frame width/height/number,
+ timer value, object count, object X/Y/left/right/top/bottom/width/height,
+ animation frame/number, direction, alterable value/string, alpha, layer and
+ counter value. Multi-item arithmetic with the operator items works.
+
+Still missing and reported at run time: menu conditions `-1/-14`, `-1/-10`,
+`-1/-11`, animation conditions, backdrop overlap, extension objects (33-36),
+ sound actions, group activation, object creation, alpha/effect/scale actions,
+ and the timer conditions `-4/-1`, `-4/-8`, `-4/-7`.
+
+`type/num` is the pair Fusion stores for each condition and action. The
+counts order the work; the table above lists what the runtime already runs.
 
 - 60 distinct conditions, 17684 uses
 - 111 distinct actions, 21317 uses

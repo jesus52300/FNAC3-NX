@@ -244,6 +244,10 @@ pub struct Expr {
     /// Parsed constant for the common system expressions.
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub int: Option<i32>,
+    /// Index for expressions that take one: alterable value/string of an
+    /// object, global value/string. Taken from the item payload.
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub index: Option<i16>,
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub float: Option<f64>,
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
