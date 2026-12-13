@@ -86,13 +86,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fnac-runtime"
-version = "0.1.0"
-dependencies = [
- "fusion-core",
-]
-
-[[package]]
 name = "fusion-core"
 version = "0.1.0"
 dependencies = [
