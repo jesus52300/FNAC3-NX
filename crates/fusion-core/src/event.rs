@@ -92,6 +92,18 @@ impl<'a> Runtime<'a> {
             if self.quit || self.frame_jump.is_some() {
                 break;
             }
+            // A disabled event, or an event inside a deactivated group, does
+            // not run. Groups can change state during the pass.
+            if group.flags & 0x4000 != 0 {
+                continue;
+            }
+            if group
+                .group_path
+                .iter()
+                .any(|id| !self.group_is_active(*id))
+            {
+                continue;
+            }
             self.run_event(group);
         }
         if start {
@@ -266,6 +278,44 @@ impl<'a> Runtime<'a> {
                 let name = self.param_text(&cond.params, 0).unwrap_or_default();
                 self.timer_due(&name)
             }
+            // Timer object: the timer counts milliseconds from frame start.
+            (-4, -1) => {
+                let ms = self.timer_param(&cond.params, scope)?;
+                self.timer_crossed(-1, ms)
+            }
+            (-4, -2) => {
+                let ms = self.timer_param(&cond.params, scope)?;
+                self.frame_time_ms < ms
+            }
+            (-4, -7) => {
+                let ms = self.timer_param(&cond.params, scope)?;
+                self.timer_crossed(-7, ms)
+            }
+            (-4, -8) => {
+                let ms = self.timer_param(&cond.params, scope)?;
+                self.timer_every_due(ms)
+            }
+            (-1, -12) => {
+                let id = self.group_param(&cond.params).ok_or(key)?;
+                self.group_is_active(id)
+            }
+            // No menu bar and no mouse on the Switch: these stay false.
+            (-1, -14) | (-6, -4) | (-6, -7) | (-6, -9) => false,
+            (2, -1) => {
+                let info = cond.object_info;
+                let (op, b) = self.eval_compare(&cond.params, 0, scope)?;
+                let cands = scope.resolve(self, info);
+                let mut keep = Vec::new();
+                for h in cands {
+                    let v = self.instance(h).map(|i| i.frame as f64).unwrap_or(0.0);
+                    if compare(v, b, op) {
+                        keep.push(h);
+                    }
+                }
+                let any = !keep.is_empty();
+                scope.restrict(self, info, &keep);
+                any
+            }
             _ => {
                 self.note_missing_condition(key);
                 return Err(missing(key));
@@ -418,6 +468,13 @@ impl<'a> Runtime<'a> {
                 let name = self.params_text(&action.params).unwrap_or_default();
                 self.add_timer(name, delay);
             }
+            (-1, 0) => {}
+            (-1, 6) | (-1, 7) => {
+                let Some(id) = self.group_param(&action.params) else {
+                    return;
+                };
+                self.set_group_active(id, action.num == 6);
+            }
             (-3, 2) => {
                 if let Ok(n) = self.eval_param_number(&action.params, 0, scope) {
                     let n = n as usize;
@@ -548,11 +605,11 @@ impl<'a> Runtime<'a> {
                 }
             },
             -4 => match item.num {
-                0 => Ok(self.time_ms),
-                1 => Ok(self.time_ms / 100.0),
-                2 => Ok(self.time_ms / 1000.0),
-                3 => Ok(self.time_ms / 3_600_000.0),
-                4 => Ok(self.time_ms / 60_000.0),
+                0 => Ok(self.frame_time_ms),
+                1 => Ok(self.frame_time_ms / 100.0),
+                2 => Ok(self.frame_time_ms / 1000.0),
+                3 => Ok(self.frame_time_ms / 3_600_000.0),
+                4 => Ok(self.frame_time_ms / 60_000.0),
                 _ => Err(key),
             },
             -5 => {
@@ -602,6 +659,23 @@ impl<'a> Runtime<'a> {
             }
             _ => Err(key),
         }
+    }
+
+    /// Milliseconds of a timer condition parameter.
+    fn timer_param(&mut self, params: &[Param], scope: &Scope) -> Result<f64, OpKey> {
+        if let Some(v) = params.first().and_then(|p| p.ints.first()) {
+            return Ok(*v as f64);
+        }
+        self.eval_param_number(params, 0, scope)
+    }
+
+    /// Group id of a group pointer parameter (code 39: i32 pointer, i16 id).
+    fn group_param(&self, params: &[Param]) -> Option<u16> {
+        params
+            .iter()
+            .find(|p| p.code == 39)
+            .and_then(|p| p.ints.get(1).copied())
+            .map(|v| v as u16)
     }
 
     fn param_index(&self, params: &[Param], index: usize) -> Option<i32> {
@@ -826,11 +900,21 @@ pub const IMPLEMENTED_CONDITIONS: &[(i16, i16)] = &[
     (-1, -33),
     (-6, -1),
     (-6, -2),
+    (-6, -4),
+    (-6, -7),
+    (-6, -9),
+    (-1, -12),
+    (-1, -14),
     (-4, -6),
+    (-4, -1),
+    (-4, -2),
+    (-4, -7),
+    (-4, -8),
     (2, -42),
     (2, -27),
     (2, -24),
     (2, -25),
+    (2, -1),
     (2, -17),
     (2, -16),
     (2, -14),
@@ -844,6 +928,9 @@ pub const IMPLEMENTED_ACTIONS: &[(i16, i16)] = &[
     (-3, 5),
     (-3, 6),
     (-4, 1),
+    (-1, 0),
+    (-1, 6),
+    (-1, 7),
     (2, 1),
     (2, 2),
     (2, 3),

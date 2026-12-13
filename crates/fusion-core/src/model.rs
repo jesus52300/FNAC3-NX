@@ -149,6 +149,20 @@ pub struct Frame {
     pub layers: Vec<Layer>,
     pub instances: Vec<Instance>,
     pub events: Vec<EventGroup>,
+    /// Event groups of this frame, in editor order, with their start state.
+    pub groups: Vec<GroupDef>,
+}
+
+/// One event group of a frame. Fusion stores groups as event markers
+/// (`-1/-10` start, `-1/-11` end); the decompiler turns them into this list
+/// and tags every event with its group path.
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct GroupDef {
+    pub id: u16,
+    /// Group header flags. Bit 0 = deactivated at start of frame.
+    pub flags: u16,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -178,9 +192,10 @@ pub struct EventGroup {
     pub flags: u16,
     /// Editor line number, useful for readable reports.
     pub line: i16,
-    /// 0 = normal event, 1 = group, 2 = comment, 3 = disabled, ... (Fusion's
-    /// `EVFLAGS` bits).
-    pub group_id: u16,
+    /// Group ids that contain this event, outermost first. Empty for an event
+    /// outside every group.
+    pub group_path: Vec<u16>,
+    /// Fusion event flags (`0x2000` = inside a group, `0x4000` = inactive).
     pub conditions: Vec<Condition>,
     pub actions: Vec<Action>,
 }

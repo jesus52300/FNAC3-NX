@@ -63,6 +63,14 @@ pub struct Runtime<'a> {
     pub keys_down: [bool; 256],
     pub keys_pressed: [bool; 256],
     pub timers: Vec<(String, f64)>,
+    /// Milliseconds since the current frame started (Fusion's timer object).
+    pub frame_time_ms: f64,
+    /// Timer thresholds that fired in this frame: (condition num, ms, tick).
+    pub timer_fired: Vec<(i16, f64, u64)>,
+    /// "Every N ms" conditions: interval and next due time.
+    pub timer_every: Vec<(f64, f64)>,
+    /// Active state of the frame's event groups, by group id.
+    pub group_active: BTreeMap<u16, bool>,
     pub start_pass: bool,
     pub events_once: Vec<u32>,
     pub events_run: u64,
@@ -103,6 +111,10 @@ impl<'a> Runtime<'a> {
             keys_down,
             keys_pressed: [false; 256],
             timers: Vec::new(),
+            frame_time_ms: 0.0,
+            timer_fired: Vec::new(),
+            timer_every: Vec::new(),
+            group_active: BTreeMap::new(),
             start_pass: false,
             events_once: Vec::new(),
             events_run: 0,
@@ -124,8 +136,16 @@ impl<'a> Runtime<'a> {
         self.instances.clear();
         self.timers.clear();
         self.events_once.clear();
+        self.frame_time_ms = 0.0;
+        self.timer_fired.clear();
+        self.timer_every.clear();
+        self.group_active.clear();
         self.ticks = 0;
         let Some(frame) = self.frame() else { return };
+        for g in &frame.groups {
+            // Bit 0 of the group header flags means "deactivated at start".
+            self.group_active.insert(g.id, g.flags & 1 == 0);
+        }
         for inst in &frame.instances {
             let def = self.object_def(inst.object_info);
             let image = def
@@ -190,6 +210,7 @@ impl<'a> Runtime<'a> {
         self.ticks = self.ticks.wrapping_add(1);
         self.keys_pressed = [false; 256];
         self.time_ms += 1000.0 / self.game.meta.frame_rate.max(1) as f64;
+        self.frame_time_ms += 1000.0 / self.game.meta.frame_rate.max(1) as f64;
         self.advance_animations();
         self.run_events(false);
     }
@@ -274,6 +295,62 @@ impl<'a> Runtime<'a> {
 
     pub fn ticks(&self) -> u64 {
         self.ticks
+    }
+
+    /// True on the single tick when the frame timer reaches `ms`. Every event
+    /// that checks the same threshold in that tick sees it.
+    pub fn timer_crossed(&mut self, num: i16, ms: f64) -> bool {
+        let tick = self.ticks;
+        if self
+            .timer_fired
+            .iter()
+            .any(|(n, t, tick0)| *n == num && *t == ms && *tick0 == tick)
+        {
+            return true;
+        }
+        if self.timer_fired.iter().any(|(n, t, _)| *n == num && *t == ms) {
+            return false;
+        }
+        if self.frame_time_ms >= ms {
+            self.timer_fired.push((num, ms, tick));
+            true
+        } else {
+            false
+        }
+    }
+
+    /// True every `ms` milliseconds of frame time.
+    pub fn timer_every_due(&mut self, ms: f64) -> bool {
+        if ms <= 0.0 {
+            return false;
+        }
+        let now = self.frame_time_ms;
+        let due = match self.timer_every.iter().find(|(n, _)| *n == ms) {
+            Some(e) => e.1,
+            None => {
+                self.timer_every.push((ms, ms));
+                ms
+            }
+        };
+        if now < due {
+            return false;
+        }
+        let mut next = due;
+        while next <= now {
+            next += ms;
+        }
+        if let Some(e) = self.timer_every.iter_mut().find(|(n, _)| *n == ms) {
+            e.1 = next;
+        }
+        true
+    }
+
+    pub fn group_is_active(&self, id: u16) -> bool {
+        self.group_active.get(&id).copied().unwrap_or(true)
+    }
+
+    pub fn set_group_active(&mut self, id: u16, on: bool) {
+        self.group_active.insert(id, on);
     }
 }
 

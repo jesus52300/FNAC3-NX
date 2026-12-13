@@ -797,7 +797,10 @@ impl GameBuilder {
 
         if let Some(ev) = events {
             match self.read_events(&ev, &frame.name) {
-                Ok(groups) => frame.events = groups,
+                Ok((groups, defs)) => {
+                    frame.events = groups;
+                    frame.groups = defs;
+                }
                 Err(e) => self.warn(format!("{}: events: {}", frame.name, e)),
             }
         }
@@ -806,8 +809,10 @@ impl GameBuilder {
         Ok(())
     }
 
-    fn read_events(&mut self, data: &[u8], frame_name: &str) -> Result<Vec<EventGroup>> {
+    fn read_events(&mut self, data: &[u8], frame_name: &str) -> Result<(Vec<EventGroup>, Vec<GroupDef>)> {
         let mut groups = Vec::new();
+        let mut defs: Vec<GroupDef> = Vec::new();
+        let mut open: Vec<u16> = Vec::new();
         let mut r = Reader::new(data);
         while r.remaining() >= 4 {
             let tag_pos = r.pos();
@@ -854,7 +859,7 @@ impl GameBuilder {
                         let mut group = EventGroup {
                             flags: gflags,
                             line,
-                            group_id: 0,
+                            group_path: open.clone(),
                             conditions: Vec::new(),
                             actions: Vec::new(),
                         };
@@ -882,7 +887,36 @@ impl GameBuilder {
                         } else {
                             // Exact parse.
                         }
-                        groups.push(group);
+                        // Fusion stores a group as a start marker (system
+                        // condition -1/-10, parameter 38 = flags, id, name)
+                        // and an end marker (-1/-11). Turn them into group
+                        // definitions and skip the marker events.
+                        let marker = group
+                            .conditions
+                            .iter()
+                            .find(|c| c.object_type == -1 && (c.num == -10 || c.num == -11))
+                            .map(|c| c.num);
+                        match marker {
+                            Some(-10) => {
+                                let mut def = GroupDef::default();
+                                if let Some(p) = group
+                                    .conditions
+                                    .iter()
+                                    .find(|c| c.object_type == -1 && c.num == -10)
+                                    .and_then(|c| c.params.iter().find(|p| p.code == 38).or(c.params.first()))
+                                {
+                                    def.flags = p.ints.first().copied().unwrap_or(0) as u16;
+                                    def.id = p.ints.get(1).copied().unwrap_or(0) as u16;
+                                    def.name = p.text.clone().unwrap_or_default();
+                                }
+                                open.push(def.id);
+                                defs.push(def);
+                            }
+                            Some(_) => {
+                                open.pop();
+                            }
+                            None => groups.push(group),
+                        }
                     }
                     r.set_pos(end);
                 }
@@ -896,7 +930,7 @@ impl GameBuilder {
                 }
             }
         }
-        Ok(groups)
+        Ok((groups, defs))
     }
 
     fn read_condition(&mut self, r: &mut Reader, end: usize) -> Result<Condition> {

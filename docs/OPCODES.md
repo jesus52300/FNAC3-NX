@@ -26,12 +26,20 @@ Conditions:
 | `-1/-24` | OR |
 | `-1/-25` | OR (logical) |
 | `-1/-28` .. `-1/-33` | compare global value (`=`, `<>`, `<=`, `<`, `>=`, `>`) |
+| `-1/-12` | group is activated |
+| `-1/-14` | menu option selected (always false: no menu bar on Switch) |
 | `-6/-1` | key pressed |
 | `-6/-2` | key held |
+| `-6/-4`, `-6/-7`, `-6/-9` | mouse over object, mouse click, any key (always false) |
+| `-4/-1` | timer is greater than N ms |
+| `-4/-2` | timer is less than N ms |
+| `-4/-7` | timer equals N ms |
+| `-4/-8` | every N ms |
 | `-4/-6` | on timer event |
 | `2/-42`, `2/-27` | compare alterable value |
 | `2/-24`, `2/-25` | flag off / flag on |
 | `2/-17`, `2/-16` | compare X / compare Y |
+| `2/-1` | compare current animation frame |
 | `2/-14`, `2/-4` | collision / overlapping object |
 | `7/-81` | compare counter value |
 
@@ -42,6 +50,8 @@ Actions:
 | `-3/2` | jump to frame |
 | `-3/4`, `-3/5`, `-3/6` | end app, restart app, restart frame |
 | `-4/1` | fire timer event after a delay |
+| `-1/0` | comment / group marker (does nothing) |
+| `-1/6`, `-1/7` | activate group, deactivate group |
 | `2/1`, `2/2`, `2/3` | set position, X, Y |
 | `2/17`, `2/23` | change animation, set direction |
 | `2/24`, `2/26`, `2/27` | destroy, hide, show |
@@ -56,8 +66,14 @@ Expressions: constants, strings, global value, frame width/height/number,
  animation frame/number, direction, alterable value/string, alpha, layer and
  counter value. Multi-item arithmetic with the operator items works.
 
-Still missing and reported at run time: menu conditions `-1/-14`, `-1/-10`,
-`-1/-11`, animation conditions, backdrop overlap, extension objects (33-36),
+Event groups are structural: Fusion stores a group as system condition
+`-1/-10` (parameter 38 = flags, id, name) and an end marker `-1/-11`. The
+decompiler turns them into `Frame::groups` and tags each event with its group
+path. Group header flag bit 0 means "deactivated at start". The runtime keeps
+one active flag per group and skips events inside a deactivated group.
+
+Still missing and reported at run time: animation conditions `2/-2`, `2/-3`,
+backdrop overlap, extension objects (33-36),
  sound actions, group activation, object creation, alpha/effect/scale actions,
  and the timer conditions `-4/-1`, `-4/-8`, `-4/-7`.
 

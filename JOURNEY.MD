@@ -4,6 +4,29 @@ Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`).
 
+## 2026-12-13 — Milestone 2 step 2: frame timer and event groups
+
+- Timer object conditions now run: `-4/-1` (timer greater than N ms),
+  `-4/-2` (less than), `-4/-7` (reaches N) and `-4/-8` (every N ms). The
+  frame timer resets at frame start, counts milliseconds, and a threshold
+  fires once per frame on the tick it is reached. Timer expressions `-4/0..4`
+  now read the frame timer, not the time since the app started.
+- Fusion stores each event group as a start marker (system `-1/-10`, with
+  parameter 38 = flags, id and name) and an end marker (`-1/-11`). The
+  decompiler now reads these markers into `Frame::groups` and tags every
+  event with its group path, and drops the marker events. IR pack version 3.
+- Header flag bit 0 = "group deactivated at start". The runtime keeps one
+  active flag per group, skips events in a deactivated group, and implements
+  "group is activated" (`-1/-12`) plus activate/deactivate group (`-1/6`,
+  `-1/7`), which the game uses 580 and 421 times.
+- Menu condition `-1/-14` and mouse conditions `-6/-4`, `-6/-7`, `-6/-9`
+  return false, because the Switch port has no menu bar and no mouse. They are
+  no longer reported as missing.
+- Results on the real EXE: frame 2 (Intro) runs 300 ticks with **0 missing
+  conditions** (123 events) and frame 4 (Menu) has only the animation
+  conditions `2/-2` and `2/-3` left (8 missing actions are sounds, extensions
+  and the animation-frame action).
+
 ## 2026-12-13 — Milestone 2 step 1: event engine runs the game's events
 
 - New `crates/fusion-core/src/event.rs` runs the real event program:
