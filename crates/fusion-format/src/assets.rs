@@ -1,0 +1,114 @@
+//! Writes the compressed image pack the Switch runtime reads.
+//!
+//! File layout (little endian):
+//!
+//! ```text
+//! magic   "FNACAT01"
+//! version u32 = 1
+//! count   u32
+//! entry[count]:
+//!     offset u64   absolute file offset
+//!     size   u32   bytes of block data
+//!     width  u16   padded width  (multiple of 4)
+//!     height u16   padded height (multiple of 4)
+//!     format u8    0 = BC1, 1 = BC3
+//!     pad    [u8;3]
+//! data blocks, 16-byte aligned
+//! ```
+//!
+//! The pack never enters the repository; the build script writes it next to
+//! the user's own copy of the game.
+
+use std::fs::File;
+use std::io::{Seek, SeekFrom, Write};
+use std::path::Path;
+
+use crate::bc;
+
+pub const MAGIC: &[u8; 8] = b"FNACAT01";
+pub const VERSION: u32 = 1;
+const ENTRY_SIZE: u64 = 20;
+
+#[derive(Default, Clone)]
+struct Entry {
+    offset: u64,
+    size: u32,
+    width: u16,
+    height: u16,
+    format: u8,
+}
+
+pub struct AssetWriter {
+    file: File,
+    entries: Vec<Entry>,
+    data_start: u64,
+    next_offset: u64,
+    pub written: usize,
+}
+
+impl AssetWriter {
+    pub fn create(path: &Path, count: usize) -> std::io::Result<Self> {
+        let mut file = File::create(path)?;
+        let data_start = 20 + ENTRY_SIZE * count as u64;
+        let zeros = vec![0u8; data_start as usize];
+        file.write_all(&zeros)?;
+        Ok(AssetWriter {
+            file,
+            entries: Vec::with_capacity(count),
+            data_start,
+            next_offset: data_start,
+            written: 0,
+        })
+    }
+
+    /// Store one image. `rgba` must be `width * height * 4` bytes.
+    pub fn push(&mut self, width: u16, height: u16, rgba: &[u8]) -> std::io::Result<()> {
+        let enc = bc::encode(width, height, rgba);
+        let mut offset = self.next_offset;
+        if offset % 16 != 0 {
+            offset += 16 - offset % 16;
+        }
+        if offset > self.next_offset {
+            let pad = (offset - self.next_offset) as usize;
+            self.file.write_all(&vec![0u8; pad])?;
+        }
+        self.file.write_all(&enc.blocks)?;
+        self.entries.push(Entry {
+            offset,
+            size: enc.blocks.len() as u32,
+            width: enc.width,
+            height: enc.height,
+            format: enc.format,
+        });
+        self.next_offset = offset + enc.blocks.len() as u64;
+        self.written += 1;
+        Ok(())
+    }
+
+    /// Store a fully transparent placeholder (for images that failed to
+    /// decode). Keeps entry order equal to the image bank index.
+    pub fn push_placeholder(&mut self) -> std::io::Result<()> {
+        let mut rgba = [0u8; 4 * 16];
+        for p in rgba.chunks_exact_mut(4) {
+            p[3] = 0;
+        }
+        self.push(4, 4, &rgba)
+    }
+
+    pub fn finish(mut self) -> std::io::Result<usize> {
+        self.file.seek(SeekFrom::Start(0))?;
+        self.file.write_all(MAGIC)?;
+        self.file.write_all(&VERSION.to_le_bytes())?;
+        self.file.write_all(&(self.entries.len() as u32).to_le_bytes())?;
+        for e in &self.entries {
+            self.file.write_all(&e.offset.to_le_bytes())?;
+            self.file.write_all(&e.size.to_le_bytes())?;
+            self.file.write_all(&e.width.to_le_bytes())?;
+            self.file.write_all(&e.height.to_le_bytes())?;
+            self.file.write_all(&[e.format, 0, 0, 0])?;
+        }
+        debug_assert_eq!(20 + ENTRY_SIZE * self.entries.len() as u64, self.data_start);
+        self.file.flush()?;
+        Ok(self.written)
+    }
+}

@@ -5,73 +5,154 @@ This repository rebuilds the **game logic of Five Nights at Candy's 3**
 Nintendo Switch.
 
 It does not contain a single byte of the game. You must own
-`Five Nights at Candy's 3.exe` (v1.0.3). The decompiler reads that file on your
-machine and produces data for the runtime.
+`Five Nights at Candy's 3.exe` (v1.0.3). The tools read that file on your
+machine and produce the data the NRO loads.
 
 * Game: Five Nights at Candy's 3 by Emil "Ace" Macko.
 * Engine: Clickteam Fusion 2.5, build 287, Unicode (`PAMU`).
-* Target: Nintendo Switch homebrew (`.nro`), deko3d rendering.
-* Language: Rust for data and game logic; a small C frontend for libnx.
+* Target: Nintendo Switch homebrew (`.nro`), **deko3d** rendering.
+* Game logic: **Rust** (`crates/fnac-runtime`, `crates/fusion-core`).
+* Frontend: small C++ file for libnx, deko3d and input.
 
 ## Status
+
+The data side is complete: the port reads the real EXE, keeps the game's own
+frames, objects and events, and builds the Switch data files from your copy.
+The runtime side is a working recompilation core, not a finished game.
 
 | Part | State |
 | --- | --- |
 | EXE reader (PE, pack, chunks, cipher) | **Works.** Full file parses with zero errors. |
-| Objects, frames, instances, events | **Works.** 859 objects, 88 frames, 33,190 instances, 6,367 event groups, 39,001 conditions/actions, all byte-exact. |
-| Images and sounds | **Works.** 3,270 images -> PNG, 138 sounds -> OGG. |
-| Frame compositor | **Works.** `--preview N` draws a frame from the game's own data. |
-| Fusion event VM (1:1 logic) | **Started.** Data model and opcode report exist; the dispatcher is next. |
-| deko3d renderer | **Not yet.** The first NRO shows a composed frame through libnx. |
-| Playable on Switch | **No.** This is milestone 1, not a playable port. |
+| Objects, frames, instances, events | **Works.** 859 objects, 88 frames, 33,190 instances, 17,320 conditions and 20,953 actions. |
+| Images and sounds | **Works.** 3,270 images and 138 sounds are extracted. |
+| Image pack for the Switch | **Works.** BC1/BC3 `assets.fnac`, 646 MB for this game. |
+| Event VM | **Core works:** values, flags, groups, timers, object picking, collisions, animation, mouse and object creation. Missing opcodes are reported, never guessed. |
+| deko3d renderer | **Works in Eden:** textures, sprite batching, layers, ink add/subtract, virtual mouse. The current runtime is not yet tested on hardware. |
+| Menu | **Partial.** Frame 4 loads, page creation and alpha run. Text Blitter and the final layer effects are still missing. |
+| Audio | **Not yet.** Sound actions are recorded but silent. |
+| Full game | **No.** The main blockers are Text Blitter, audio, movement/physics and `kcini` file persistence. |
 
-See [JOURNEY.MD](JOURNEY.MD) for the full log and the exact next steps.
+## Completion report
+
+**7 of 14 milestones complete (50%).** The first half is the data pipeline and
+the event engine. The second half is the game systems built on top of it.
+
+```text
+█████████████████████░░░░░░░░░░░░░░░░░░░░░  50%   (7 of 14 milestones)
+```
+
+| # | Milestone | State |
+|---|-----------|:-----:|
+| 1 | Repository, EXE reader, first NRO | ✅ done |
+| 2 | Full object, frame, instance and event IR | ✅ done |
+| 3 | Image bank and sound bank extraction | ✅ done |
+| 4 | BC1/BC3 asset pack and SD layout | ✅ done |
+| 5 | Event VM core: values, flags, groups, timers, picking, creation, mouse | ✅ done |
+| 6 | deko3d NRO in Eden, data error screen | ✅ done |
+| 7 | Full data audit and truthful gap report | ✅ done |
+| 8 | Counter digits and Text Blitter | 🔲 not started |
+| 9 | Audio: OGG decode, mixer and sound actions | 🔲 not started |
+| 10 | Movement, Layer, Platform and Box2D objects | 🔲 not started |
+| 11 | `kcini` save file persistence | 🟨 memory only |
+| 12 | Menu 1:1: text, pages, stars and effects | 🟨 partial |
+| 13 | Night gameplay 1:1: cameras, doors, power, scares | 🟨 partial |
+| 14 | Current runtime on real Switch hardware | 🔲 not started |
+
+The next work is weighted in [PLAN.md](PLAN.md). The full history and every
+measured result are in [JOURNEY.MD](JOURNEY.MD).
 
 ## Requirements
 
 * Your own `Five Nights at Candy's 3.exe` (v1.0.3).
-* Rust nightly with `rust-src` (for the host tools).
-* devkitPro with `devkitA64`, `libnx` and `switch-tools` (for the NRO).
-* `make`. On Windows use the shell inside devkitPro, or Git Bash.
+* Rust **nightly** with `rust-src` (the NRO links a `no_std` Rust runtime):
 
-No PowerShell is used anywhere.
+  ```sh
+  rustup toolchain install nightly
+  rustup component add rust-src --toolchain nightly
+  ```
 
-## Quick start
+* devkitPro with `devkitA64`, `libnx`, `deko3d` and the `uam` shader compiler.
+* `make`.
+
+No PowerShell is used. On Windows, if the default MSVC Rust toolchain has no
+linker, use the GNU one:
 
 ```sh
-# 1. Put your EXE here (the folder is ignored by git):
-#    original game/Five Nights at Candy's 3.exe
+export FNAC_CARGO="cargo +nightly-x86_64-pc-windows-gnu"
+```
 
-# 2. Decompile. This writes work/game.json, work/game.fnac,
-#    work/images, work/sounds and work/preview.bin
-./scripts/decompile.sh "original game/Five Nights at Candy's 3.exe" --preview 2
+## Build
 
-# 3. Build the NRO. Output: dist/fnac3recomp.nro
+```sh
+# 1. Put your EXE anywhere (the folder is ignored by git).
+
+# 2. Decompile: writes work/game.fnac, work/assets.fnac,
+#    work/images/*.png and work/sounds/*.ogg
+./scripts/decompile.sh "path/to/Five Nights at Candy's 3.exe"
+
+# 3. Build the NRO: dist/fnac3recomp.nro
 ./scripts/build-nro.sh
 ```
 
-Copy to the SD card (or to Eden's `sdmc` folder):
+Or in one command, which also prepares the SD layout:
 
-```
-sdmc:/switch/fnac3recomp.nro
-sdmc:/switch/fnac3/preview.bin
+```sh
+./scripts/package.sh "path/to/Five Nights at Candy's 3.exe"
+# output: dist/sd/switch/fnac3/
 ```
 
-Start the NRO from the homebrew menu. Press `+` or `B` to exit.
+## SD card / Eden layout
+
+```text
+sdmc:/switch/fnac3/fnac3recomp.nro
+sdmc:/switch/fnac3/game.fnac
+sdmc:/switch/fnac3/assets.fnac
+```
+
+The NRO also looks for the `.fnac` files next to itself and in
+`sdmc:/switch/` and `sdmc:/`.
+
+Optional `sdmc:/switch/fnac3/start.txt` with a frame number starts another
+frame (default `4`, the Menu).
+
+The NRO checks the pack version before it loads the game. If `game.fnac` is
+old or missing, it shows the pack number and asks for the matching file. Use
+the same build for `fnac3recomp.nro`, `game.fnac` and `assets.fnac`.
+
+## Controls
+
+| Switch | Game |
+| --- | --- |
+| Left stick, D-pad, touch screen | virtual mouse |
+| A | left click / Enter |
+| B | Escape |
+| X | Space |
+| Y | Z |
+| L (hold) | Shift |
+| + | exit the NRO |
 
 ## How it works
 
 1. `crates/fusion-format` opens the EXE, finds the `PAMU` game data, decodes
-   every chunk (zlib and the modified-RC4 chunk cipher), and reads the
-   application header, objects, frames, instances, event programs, image bank
-   and sound bank.
-2. `fnac-decompile` writes the IR (`game.json` and the packed `game.fnac`),
-   exports assets, and can compose a frame from the game's own images.
-3. `nro/` is the Switch frontend. It reads data from the SD card and draws it.
+   every chunk, and reads the application header, objects, frames, instances,
+   event programs, image bank and sound bank.
+2. `fnac-decompile` writes the IR (`game.json`, packed `game.fnac`), the BC1/
+   BC3 image pack (`assets.fnac`) and PNG/OGG exports.
+3. `crates/fnac-runtime` is compiled for `aarch64-unknown-none` and linked
+   into the NRO. It decodes `game.fnac`, runs the event VM at 60 Hz and returns
+   a sprite list.
+4. `nro/source/main.cpp` uploads the textures deko3d needs, feeds input and
+   draws the sprites with a small deko3d pipeline.
 
 The decompiler validates as it goes: every condition, action and event group
 must end exactly on its declared byte size. A mismatch is reported instead of
 being guessed.
+
+## Docs
+
+- [PLAN.md](PLAN.md) — weighted near-future work.
+- [JOURNEY.MD](JOURNEY.MD) — full development log.
+- [docs/OPCODES.md](docs/OPCODES.md) — implemented event opcodes.
 
 ## Legal
 

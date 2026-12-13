@@ -6,7 +6,7 @@ description = "Clickteam Fusion 2.5 game data model and runtime core used by the
 license = "MIT"
 
 [dependencies]
-serde = { workspace = true, optional = true, default-features = false, features = ["derive", "alloc"] }
+serde = { workspace = true, optional = true }
 postcard = { version = "1", optional = true, features = ["alloc"] }
 
 [features]

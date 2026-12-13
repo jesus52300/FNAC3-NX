@@ -8,7 +8,11 @@ set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
-# 1. Find devkitPro.
+# 1. Find devkitPro. An inherited DEVKITPRO may point at an old install
+# (devkitPro's installer leaves one behind), so verify it before using it.
+if [ -n "${DEVKITPRO:-}" ] && [ ! -d "$DEVKITPRO/libnx" ]; then
+    unset DEVKITPRO
+fi
 if [ -z "${DEVKITPRO:-}" ]; then
     for candidate in /opt/devkitpro "C:/devkitPro" /c/devkitPro "$HOME/devkitPro"; do
         if [ -d "$candidate/libnx" ]; then
@@ -70,9 +74,40 @@ case "$(uname -s)" in
         ;;
 esac
 
-# 3. Build.
+# 3. Build the Rust game runtime for the Switch CPU (no_std staticlib).
+#
+# The host toolchain must be nightly with rust-src. On Windows machines that
+# have no MSVC linker, set FNAC_CARGO="cargo +nightly-x86_64-pc-windows-gnu".
+CARGO_BIN=${FNAC_CARGO:-cargo +nightly}
+if ! command -v cargo >/dev/null 2>&1; then
+    echo "error: cargo is not on PATH. Install Rust: https://rustup.rs" >&2
+    exit 1
+fi
+if ! $CARGO_BIN -Z help >/dev/null 2>&1; then
+    echo "error: a nightly Rust toolchain with rust-src is required." >&2
+    echo "       rustup toolchain install nightly && rustup component add rust-src --toolchain nightly" >&2
+    exit 1
+fi
+
+cd "$ROOT"
+# The NRO links with -fPIE; a static Rust relocation model keeps the compiler
+# from emitting dynamic relocations into .text.
+RUSTFLAGS="-C relocation-model=static -C target-cpu=cortex-a57" \
+$CARGO_BIN build --release -p fnac-runtime \
+    --target aarch64-unknown-none \
+    -Z build-std=core,alloc \
+    -Z build-std-features=compiler-builtins-mem
+RUSTLIB="$ROOT/target/aarch64-unknown-none/release/libfnac_runtime.a"
+if [ ! -f "$RUSTLIB" ]; then
+    echo "error: the Rust runtime did not build: $RUSTLIB" >&2
+    exit 1
+fi
+echo "rust: $RUSTLIB"
+
+# 4. Build the NRO.
 "$MAKE" -C "$ROOT/nro" \
     DEVKITPRO="$DEVKITPRO" DEVKITARM="$DEVKITARM" DEVKITA64="$DEVKITA64" \
+    RUSTLIB="$RUSTLIB" \
     TMP="$TMPW" TEMP="$TMPW" TMPDIR="$TMPW" \
     "$@"
 

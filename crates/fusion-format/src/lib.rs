@@ -6,6 +6,8 @@
 //! object and event must end exactly on its declared size, and every
 //! encrypted chunk must inflate to its declared length.
 
+pub mod assets;
+pub mod bc;
 pub mod crypto;
 pub mod image;
 pub mod parse;

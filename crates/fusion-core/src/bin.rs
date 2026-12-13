@@ -18,16 +18,17 @@ pub fn encode(game: &crate::Game) -> Vec<u8> {
 }
 
 #[cfg(feature = "pack")]
-pub fn decode(data: &[u8]) -> Result<crate::Game, &'static str> {
+pub fn decode(data: &[u8]) -> Result<crate::Game, alloc::string::String> {
     if data.len() < 12 {
-        return Err("packed data is shorter than its header");
+        return Err(alloc::string::String::from("packed data is shorter than its header"));
     }
     if &data[0..8] != crate::PACK_MAGIC {
-        return Err("packed data has the wrong magic");
+        return Err(alloc::string::String::from("packed data has the wrong magic"));
     }
     let version = u32::from_le_bytes([data[8], data[9], data[10], data[11]]);
     if version != crate::PACK_VERSION {
-        return Err("packed data has an unsupported version");
+        return Err(alloc::string::String::from("packed data has an unsupported version"));
     }
-    postcard::from_bytes(&data[12..]).map_err(|_| "packed data is corrupt")
+    postcard::from_bytes(&data[12..])
+        .map_err(|e| alloc::format!("packed IR: {}", e))
 }

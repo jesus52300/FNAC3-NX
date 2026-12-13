@@ -73,6 +73,26 @@ pub struct ObjectDef {
     /// Fusion object type: 2 active, 1 backdrop, 7 counter, 32+ extension.
     pub object_type: i16,
     pub flags: i16,
+    /// Object common "new flags" word. Bit 3 (`0x0008`) is VisibleAtStart.
+    pub oc_flags2: u16,
+    /// Object common "DoNotCreateAtStart" flag. Fusion stores this as the
+    /// extra word after the object flags: the Russian-language value 6 in
+    /// CTFAK/Anaconda is the encoded true state.
+    pub do_not_create_at_start: bool,
+    /// Ink effect from the object bank header (0 none, 1 semi-transparent,
+    /// 2.. = add/subtract/etc).
+    pub ink_effect: u8,
+    /// Blend coefficient 0-255 used by the semi-transparent ink.
+    pub ink_blend: u8,
+    /// Raw ink-effect colour parameter. Fusion applies it to HWA/shader
+    /// effects, which this renderer does not run yet; plain ink ignores it.
+    pub ink_rgb: [u8; 3],
+    /// Object shader index from chunk 17480 (0-based into the shader bank).
+    /// Stored for the future shader path; sprites draw untinted for now.
+    pub effect_id: u32,
+    /// SimpleMask.fx parameters: target colour and fade (0-255).
+    pub effect_rgb: [u8; 3],
+    pub effect_fade: u8,
     pub name: String,
     pub identifier: [u8; 4],
     pub animations: Vec<Animation>,
@@ -83,8 +103,9 @@ pub struct ObjectDef {
     pub backdrop: Option<BackdropDef>,
     /// Raw ObjectCommon payload. Kept so later passes can read fields this
     /// version does not model yet, without needing the EXE again.
-    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Vec::is_empty"))]
     pub raw_common: Vec<u8>,
+    /// Raw object-effect payload (chunk 17480).
+    pub raw_effects: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -172,6 +193,10 @@ pub struct Layer {
     pub flags: u32,
     pub x_coeff: f32,
     pub y_coeff: f32,
+    /// Number of backdrop objects on this layer (Fusion layer record).
+    pub backgrounds: i32,
+    /// Index of the first backdrop object on this layer.
+    pub background_index: i32,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -233,13 +258,9 @@ pub struct Action {
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Param {
     pub code: i16,
-    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Vec::is_empty"))]
     pub raw: Vec<u8>,
-    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Vec::is_empty"))]
     pub ints: Vec<i32>,
-    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub text: Option<String>,
-    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub expr: Option<ExprParam>,
 }
 
@@ -255,19 +276,17 @@ pub struct ExprParam {
 pub struct Expr {
     /// -1 = system, -7 = player, >= 0 = an object info/type.
     pub object_type: i16,
+    /// Object handle the expression applies to (the second word of the item
+    /// body). It can differ from `object_type`, which is the object class.
+    pub handle: Option<i16>,
     pub num: i16,
     /// Parsed constant for the common system expressions.
-    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub int: Option<i32>,
     /// Index for expressions that take one: alterable value/string of an
     /// object, global value/string. Taken from the item payload.
-    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub index: Option<i16>,
-    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub float: Option<f64>,
-    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub text: Option<String>,
-    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Vec::is_empty"))]
     pub raw: Vec<u8>,
 }
 

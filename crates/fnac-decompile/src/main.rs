@@ -20,7 +20,8 @@ fn usage() -> ! {
 
 Options:
   --out <dir>       Write game.json, assets and report.json here (default: work)
-  --no-images       Skip image decoding
+  --no-images       Skip PNG image extraction
+  --no-assets       Skip the BC1/BC3 image pack (assets.fnac)
   --no-sounds       Skip sound extraction
   --max-images <n>  Decode only the first n images (debugging)
   --preview <n>     Compose frame n into preview.bin and preview.png
@@ -46,6 +47,7 @@ fn main() -> ExitCode {
             "-h" | "--help" => usage(),
             "--out" => out = PathBuf::from(args.next().unwrap_or_else(|| usage())),
             "--no-images" => opts.want_images = false,
+            "--no-assets" => opts.want_assets = false,
             "--no-sounds" => opts.want_sounds = false,
             "--preview" => {
                 let n = args
@@ -88,7 +90,7 @@ fn main() -> ExitCode {
 
     let Some(exe) = exe else { usage() };
     fs::create_dir_all(&out).ok();
-    if opts.want_images || opts.want_sounds || opts.preview_frame.is_some() {
+    if opts.want_images || opts.want_sounds || opts.want_assets || opts.preview_frame.is_some() {
         out_dir = Some(out.clone());
     }
     opts.assets_dir = out_dir;
@@ -108,6 +110,28 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     let pack = fusion_core::bin::encode(&game);
+    match fusion_core::bin::decode(&pack) {
+        Ok(check)
+            if check.frames.len() == game.frames.len()
+                && check.objects.len() == game.objects.len()
+                && check.images.len() == game.images.len() =>
+        {
+            // Run the decoded copy, exactly like the Switch runtime will.
+            let mut rt = fusion_core::vm::Runtime::new(&check);
+            rt.enter_frame(9.min(check.frames.len().saturating_sub(1)));
+            for _ in 0..60 {
+                rt.tick();
+            }
+        }
+        Ok(_) => {
+            eprintln!("error: packed IR does not round-trip");
+            return ExitCode::FAILURE;
+        }
+        Err(e) => {
+            eprintln!("error: packed IR does not decode: {}", e);
+            return ExitCode::FAILURE;
+        }
+    }
     if let Err(e) = fs::write(out.join("game.fnac"), &pack) {
         eprintln!("error: cannot write game.fnac: {}", e);
         return ExitCode::FAILURE;
@@ -128,6 +152,10 @@ fn main() -> ExitCode {
     println!("warnings:  {}", report.warnings.len());
     println!("IR:        {}", out.join("game.json").display());
     println!("packed IR: {}", out.join("game.fnac").display());
+
+    if report.assets_written > 0 || opts.want_assets {
+        println!("pack:      {} ({} textures)", out.join("assets.fnac").display(), report.assets_written);
+    }
 
     if !report.warnings.is_empty() {
         println!("\nfirst warnings:");
@@ -157,8 +185,41 @@ fn main() -> ExitCode {
         println!("instances: {}", rt.instances.len());
         println!("events:    {} ran, {} conditions evaluated", rt.events_run, rt.conditions_evaluated);
         println!("globals:   {:?}", rt.globals);
+        let mut sprites = vec![fusion_core::vm::Sprite::default(); 512];
+        let n = rt.collect_sprites(&mut sprites);
+        println!("sprites:   {}", n);
+        for s in sprites.iter().take(n.min(8)) {
+            println!(
+                "  image {:4} at ({:5},{:5}) {}x{} alpha {}",
+                s.image, s.x, s.y, s.width, s.height, s.alpha
+            );
+        }
         println!();
         println!("{}", rt.missing_report());
+        if std::env::var_os("FNAC_DEBUG_SPRITES").is_some() {
+            for s in sprites.iter().take(n) {
+                println!(
+                    "SPR {} {} {} {} {} {} {}",
+                    s.image, s.x, s.y, s.width, s.height, s.alpha, s.mode
+                );
+            }
+            println!("visible instances:");
+            for inst in &rt.instances {
+                if !inst.visible || inst.width <= 0 {
+                    continue;
+                }
+                let name = game
+                    .objects
+                    .iter()
+                    .find(|o| o.handle == inst.object_info)
+                    .map(|o| o.name.as_str())
+                    .unwrap_or("?");
+                println!(
+                    "VIS {} {} img {} layer {} at ({},{}) {}x{}",
+                    inst.handle, name, inst.image, inst.layer, inst.x, inst.y, inst.width, inst.height
+                );
+            }
+        }
         println!("instances (handle object x y values flags):");
         for inst in rt.instances.iter().take(16) {
             println!(

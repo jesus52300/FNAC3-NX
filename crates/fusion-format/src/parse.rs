@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use fusion_core::*;
 use serde::Serialize;
 
+use crate::assets::AssetWriter;
 use crate::crypto::{make_key, ksa, KeyStream};
 use crate::image;
 use crate::png;
@@ -51,6 +52,8 @@ pub struct DecompileOptions {
     pub assets_dir: Option<PathBuf>,
     pub want_images: bool,
     pub want_sounds: bool,
+    /// Write the BC1/BC3 image pack the Switch runtime reads (`assets.fnac`).
+    pub want_assets: bool,
     pub max_images: Option<usize>,
     /// Compose this frame into `preview.bin` / `preview.png`.
     pub preview_frame: Option<usize>,
@@ -62,6 +65,7 @@ impl Default for DecompileOptions {
             assets_dir: None,
             want_images: true,
             want_sounds: true,
+            want_assets: true,
             max_images: None,
             preview_frame: None,
         }
@@ -85,6 +89,7 @@ pub struct DecompileReport {
     pub actions: usize,
     pub images: usize,
     pub images_written: usize,
+    pub assets_written: usize,
     pub sounds: usize,
     pub sounds_written: usize,
     pub image_pixels: u64,
@@ -114,6 +119,8 @@ pub struct GameBuilder {
     handles: Vec<u16>,
     /// Decoded RGBA for the images used by `preview_frame`.
     preview_images: Vec<(usize, image::RawImage)>,
+    /// BC1/BC3 pack writer, created when assets are requested.
+    asset_writer: Option<AssetWriter>,
 }
 
 /// Open a Fusion EXE and return the game model plus a parse report.
@@ -153,6 +160,7 @@ pub fn decompile(path: &Path, opts: &DecompileOptions) -> Result<(Game, Decompil
         opts: opts.clone(),
         handles: Vec::new(),
         preview_images: Vec::new(),
+        asset_writer: None,
     };
     builder.game.meta.build = build;
     builder.game.meta.runtime_version = runtime_version;
@@ -221,6 +229,9 @@ fn read_chunk_list(r: &mut Reader) -> Result<Vec<Chunk>> {
         let id = r.i16()?;
         let flags = r.i16()?;
         let size = r.i32()?;
+        if std::env::var_os("FNAC_DEBUG_EXTRA").is_some() && id != CHUNK_LAST {
+            eprintln!("top chunk {} {} bytes flags {}", id, size, flags);
+        }
         if id == CHUNK_LAST {
             break;
         }
@@ -393,6 +404,11 @@ impl GameBuilder {
             CHUNK_GLOBAL_STRINGS => self.read_global_strings(data)?,
             CHUNK_EXTENSIONS => self.read_extensions(data)?,
             CHUNK_FRAME_ITEMS_OLD1 | CHUNK_FRAME_ITEMS_OLD2 => self.read_objects(data)?,
+            8771 | 8794 => {
+                if std::env::var_os("FNAC_DEBUG_EXTRA").is_some() {
+                    self.dump_shaders(data);
+                }
+            }
             CHUNK_FRAME_HANDLES => self.read_frame_handles(data)?,
             CHUNK_IMAGE_BANK => self.read_images(data)?,
             CHUNK_SOUND_BANK => self.read_sounds(data)?,
@@ -480,6 +496,49 @@ impl GameBuilder {
         Ok(())
     }
 
+    fn dump_shaders(&self, data: &[u8]) {
+        let u32_at = |p: usize| -> Option<u32> {
+            data.get(p..p + 4)
+                .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        };
+        let asciz = |p: usize| -> String {
+            let mut out = String::new();
+            for &b in data.iter().skip(p) {
+                if b == 0 {
+                    break;
+                }
+                out.push(b as char);
+            }
+            out
+        };
+        let count = u32_at(0).unwrap_or(0) as usize;
+        for i in 0..count.min(64) {
+            let Some(off) = u32_at(4 + i * 4).map(|v| v as usize) else { break };
+            let (Some(name_off), Some(data_off), Some(param_off)) =
+                (u32_at(off), u32_at(off + 4), u32_at(off + 8)) else { break };
+            let name = asciz(off + name_off as usize);
+            let pbase = off + param_off as usize;
+            let params = u32_at(pbase).unwrap_or(0) as usize;
+            let _ = data_off;
+            let mut pnames = Vec::new();
+            if let (Some(type_off), Some(names_off)) = (u32_at(pbase + 4), u32_at(pbase + 8)) {
+                let names_at = pbase + names_off as usize;
+                let mut p = names_at;
+                for _ in 0..params.min(32) {
+                    let n = asciz(p);
+                    p += n.len() + 1;
+                    pnames.push(n);
+                }
+                let _ = type_off;
+            }
+            eprintln!("shader {} {} params {} {:?}", i, name, params, pnames);
+            if i == 2 {
+                let src = asciz(off + data_off as usize);
+                eprintln!("SHADERSRC {}", src.replace('\n', " "));
+            }
+        }
+    }
+
     fn read_frame_handles(&mut self, data: &[u8]) -> Result<()> {
         let mut r = Reader::new(data);
         while r.remaining() >= 2 {
@@ -519,6 +578,9 @@ impl GameBuilder {
         let mut def = ObjectDef::default();
         let mut props: Option<&Vec<u8>> = None;
         for (id, data) in chunks {
+            if std::env::var_os("FNAC_DEBUG_EXTRA").is_some() {
+                eprintln!("object {} chunk {} {} bytes", self.game.objects.len(), id, data.len());
+            }
             match *id {
                 OBJINFO_HEADER => {
                     if data.len() >= 7 {
@@ -526,6 +588,31 @@ impl GameBuilder {
                         def.handle = r.i16()? as u16;
                         def.object_type = r.i16()?;
                         def.flags = r.i16()?;
+                        if std::env::var_os("FNAC_DEBUG_EXTRA").is_some()
+                            && matches!(def.handle, 47 | 108 | 13)
+                        {
+                            eprintln!(
+                                "OBJHDR {} type {} flags {} bytes {:02x?}",
+                                def.handle,
+                                def.object_type,
+                                def.flags,
+                                &data[..data.len().min(24)]
+                            );
+                        }
+                        // Header tail: u16 padding, u8 ink, then either
+                        // RGB565/swapped coeffs + blend, or the
+                        // semi-transparency value.
+                        if data.len() >= 9 {
+                            def.ink_effect = data[8];
+                            def.ink_blend = 255;
+                            def.ink_rgb = [255, 255, 255];
+                            if def.ink_effect == 1 && data.len() >= 13 {
+                                def.ink_blend = data[12];
+                            } else if data.len() >= 16 {
+                                def.ink_rgb = [data[14], data[13], data[12]];
+                                def.ink_blend = data[15];
+                            }
+                        }
                     }
                 }
                 OBJINFO_NAME => {
@@ -533,6 +620,28 @@ impl GameBuilder {
                     def.name = self.string_from(&mut r);
                 }
                 OBJINFO_PROPS => props = Some(data),
+                17480 => {
+                    def.raw_effects = data.clone();
+                    if data.len() >= 8 {
+                        def.effect_id = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
+                        let count = u32::from_le_bytes([data[4], data[5], data[6], data[7]]) as usize;
+                        // SimpleMask.fx: fC (colour) then fFade (0-255).
+                        if def.effect_id == 2 && count >= 1 && data.len() >= 16 {
+                            def.effect_rgb = [data[8], data[9], data[10]];
+                            if count >= 2 {
+                                def.effect_fade = data[15];
+                            }
+                        }
+                    }
+                    if std::env::var_os("FNAC_DEBUG_EXTRA").is_some() {
+                        eprintln!(
+                            "object {} effects {} bytes {:02x?}",
+                            self.game.objects.len(),
+                            data.len(),
+                            &data[..data.len().min(160)]
+                        );
+                    }
+                }
                 _ => {}
             }
         }
@@ -572,12 +681,16 @@ impl GameBuilder {
         let _ext_off = r.i16()?;
         let counter_off = r.u16()? as usize;
         let _flags = r.u16()?;
-        let _unknown = r.i16()?;
+        // CTFAK and Anaconda both read this extra word and treat value 6 as
+        // the encoded "DoNotCreateAtStart" flag.
+        let create_flags = r.i16()?;
+        def.do_not_create_at_start = create_flags == 6;
         r.skip(16)?; // qualifiers
         let _system_off = r.i16()?;
         let values_off = r.u16()? as usize;
         let strings_off = r.u16()? as usize;
-        let _new_flags = r.u16()?;
+        let new_flags = r.u16()?;
+        def.oc_flags2 = new_flags;
         let _preferences = r.u16()?;
         let id = r.ascii(4)?;
         def.identifier.copy_from_slice(id);
@@ -661,6 +774,9 @@ impl GameBuilder {
                 let mut frames = Vec::with_capacity(frames_n);
                 for _ in 0..frames_n {
                     match dr.u16() {
+                        // These are image bank indexes, not handles: the menu
+                        // effects start on full-size frames that would move to
+                        // the previous particle if one were subtracted.
                         Ok(v) => frames.push(v),
                         Err(_) => break,
                     }
@@ -724,6 +840,13 @@ impl GameBuilder {
                 break;
             }
             let raw = r.take(size as usize)?.to_vec();
+            if std::env::var_os("FNAC_DEBUG_EXTRA").is_some() && id != FRAME_EVENTS {
+                eprintln!(
+                    "frame {} chunk {} {} bytes {:02x?}",
+                    index, id, raw.len(),
+                    &raw[..raw.len().min(120)]
+                );
+            }
             let payload = match self.decode(id, flags, &raw) {
                 Ok(p) => p,
                 Err(e) => {
@@ -744,6 +867,17 @@ impl GameBuilder {
                 FRAME_NAME => {
                     let mut nr = Reader::new(&payload);
                     frame.name = self.string_from(&mut nr);
+                }
+                13119 | 13120 => {
+                    if std::env::var_os("FNAC_DEBUG_EXTRA").is_some() {
+                        eprintln!(
+                            "frame {} chunk {}: {} bytes {:02x?}",
+                            index,
+                            id,
+                            payload.len(),
+                            &payload[..payload.len().min(64)]
+                        );
+                    }
                 }
                 FRAME_INSTANCES => {
                     let mut ir = Reader::new(&payload);
@@ -779,10 +913,17 @@ impl GameBuilder {
                         let flags = lr.u32()?;
                         let x_coeff = lr.f32()?;
                         let y_coeff = lr.f32()?;
-                        let _backgrounds = lr.i32()?;
-                        let _bg_index = lr.i32()?;
+                        let backgrounds = lr.i32()?;
+                        let background_index = lr.i32()?;
                         let name = self.string_from(&mut lr);
-                        frame.layers.push(Layer { name, flags, x_coeff, y_coeff });
+                        frame.layers.push(Layer {
+                            name,
+                            flags,
+                            x_coeff,
+                            y_coeff,
+                            backgrounds,
+                            background_index,
+                        });
                     }
                 }
                 FRAME_EVENTS => events = Some(payload),
@@ -791,7 +932,17 @@ impl GameBuilder {
                         frame.handle = u16::from_le_bytes([payload[0], payload[1]]);
                     }
                 }
-                _ => {}
+                other => {
+                    if std::env::var_os("FNAC_DEBUG_FRAME").is_some() {
+                        eprintln!(
+                            "frame {} {} chunk {} {} bytes",
+                            index,
+                            frame.name,
+                            other,
+                            payload.len()
+                        );
+                    }
+                }
             }
         }
 
@@ -1181,13 +1332,17 @@ impl GameBuilder {
     }
 
     fn read_position(&mut self, r: &mut Reader, param: &mut Param) -> Result<()> {
-        for _ in 0..12 {
+        // CTFAK Position: parent, flags, x, y, slope, angle (six shorts),
+        // direction (i32), parent type, parent list, layer (three shorts).
+        // That is nine shorts and one i32. The old code read three shorts too
+        // many, which shifted the create action's object handle and parent.
+        for _ in 0..9 {
             if r.remaining() < 2 {
-                break;
+                return Ok(());
             }
             param.ints.push(r.i16()? as i32);
         }
-        if r.remaining() >= 8 {
+        if r.remaining() >= 4 {
             param.ints.push(r.i32()?);
         }
         Ok(())
@@ -1203,6 +1358,19 @@ impl GameBuilder {
             let num = r.i16()?;
             if object_type == 0 && num == 0 {
                 break;
+            }
+            // String literal in an expression: the item carries its first
+            // character in `num`, then a null-terminated UTF-16 tail. This is
+            // how Ini keys like "1st" and "level" are stored. There is no
+            // size field for this item type.
+            if object_type == 14 {
+                let mut text = String::new();
+                if let Some(c) = char::from_u32(num as u16 as u32) {
+                    text.push(c);
+                }
+                text.push_str(&r.wstring().unwrap_or_default());
+                items.push(Expr { object_type, num, text: Some(text), ..Default::default() });
+                continue;
             }
             if r.pos() + 2 > end {
                 break;
@@ -1237,7 +1405,8 @@ impl GameBuilder {
                     _ => {}
                 }
             } else if r.pos() + 6 <= body_end {
-                let _info = r.u16()?;
+                let info = r.u16()?;
+                expr.handle = Some(info as i16);
                 let _list = r.i16()?;
                 if num == 16 || num == 19 {
                     let _ = r.i16();
@@ -1270,6 +1439,12 @@ impl GameBuilder {
         if let Some(dir) = &assets {
             fs::create_dir_all(dir.join("images"))?;
             fs::create_dir_all(dir.join("sounds"))?;
+            if self.opts.want_assets {
+                match AssetWriter::create(&dir.join("assets.fnac"), count) {
+                    Ok(w) => self.asset_writer = Some(w),
+                    Err(e) => self.warn(format!("assets.fnac: cannot create: {}", e)),
+                }
+            }
         }
         for i in 0..count {
             let handle = r.i32()?;
@@ -1325,21 +1500,42 @@ impl GameBuilder {
 
             let file = format!("images/{:04}.png", i);
             let mut wrote = false;
-            if self.opts.want_images && i < limit {
+            let need_pixels = (self.opts.want_images && i < limit)
+                || self.opts.want_assets
+                || needed.contains(&i);
+            let decoded = if need_pixels {
                 match image::decode(width as u16, height as u16, gmode, iflags, transparent, &body) {
-                    Ok(raw) => {
-                        self.report.image_pixels += (raw.width as u64) * (raw.height as u64);
-                        if let Some(dir) = &assets {
-                            let bytes = png::encode_rgba(raw.width, raw.height, &raw.rgba);
-                            if let Err(e) = fs::write(dir.join(&file), bytes) {
-                                self.warn(format!("image {}: cannot write: {}", i, e));
-                            } else {
-                                wrote = true;
-                                self.report.images_written += 1;
-                            }
+                    Ok(raw) => Some(raw),
+                    Err(e) => {
+                        self.warn(format!("image {} ({}x{}): {}", i, width, height, e));
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+            if let Some(raw) = &decoded {
+                self.report.image_pixels += (raw.width as u64) * (raw.height as u64);
+                if self.opts.want_images && i < limit {
+                    if let Some(dir) = &assets {
+                        let bytes = png::encode_rgba(raw.width, raw.height, &raw.rgba);
+                        if let Err(e) = fs::write(dir.join(&file), bytes) {
+                            self.warn(format!("image {}: cannot write: {}", i, e));
+                        } else {
+                            wrote = true;
+                            self.report.images_written += 1;
                         }
                     }
-                    Err(e) => self.warn(format!("image {} ({}x{}): {}", i, width, height, e)),
+                }
+                if let Some(writer) = &mut self.asset_writer {
+                    match writer.push(raw.width as u16, raw.height as u16, &raw.rgba) {
+                        Ok(()) => self.report.assets_written += 1,
+                        Err(e) => self.warn(format!("assets.fnac image {}: {}", i, e)),
+                    }
+                }
+            } else if let Some(writer) = &mut self.asset_writer {
+                if let Err(e) = writer.push_placeholder() {
+                    self.warn(format!("assets.fnac image {}: {}", i, e));
                 }
             }
             if preview_wanted {
@@ -1366,6 +1562,11 @@ impl GameBuilder {
             });
         }
         self.report.images = self.game.images.len();
+        if let Some(writer) = self.asset_writer.take() {
+            if let Err(e) = writer.finish() {
+                self.warn(format!("assets.fnac: cannot finish: {}", e));
+            }
+        }
         Ok(())
     }
 
@@ -1494,7 +1695,20 @@ impl GameBuilder {
         }
 
         let mut order: Vec<usize> = (0..frame.instances.len()).collect();
-        order.sort_by_key(|&i| (frame.instances[i].layer, i));
+        // Same order as the runtime: layer, background objects first, then the
+        // creation order in the data (first placed = back). Earlier instances
+        // are drawn first, later ones cover them.
+        order.sort_by_key(|&i| {
+            let inst = &frame.instances[i];
+            let backdrop = self
+                .game
+                .objects
+                .iter()
+                .find(|o| o.handle == inst.object_info)
+                .map(|o| o.object_type <= 1)
+                .unwrap_or(false);
+            (inst.layer, !backdrop, i)
+        });
         let mut drawn = 0usize;
         for i in order {
             let inst = &frame.instances[i];
@@ -1504,6 +1718,34 @@ impl GameBuilder {
             let Some((_, raw)) = self.preview_images.iter().find(|(k, _)| *k == image_index) else {
                 continue;
             };
+            let def = self
+                .game
+                .objects
+                .iter()
+                .find(|o| o.handle == inst.object_info);
+            // Objects marked "DoNotCreateAtStart" exist in the frame data but
+            // are not made until an event creates them. Others must also have
+            // the VisibleAtStart bit (ObjectCommon flags2 bit 3); backdrops
+            // always start visible.
+            let visible = def
+                .map(|d| {
+                    !d.do_not_create_at_start
+                        && (d.object_type <= 1 || d.oc_flags2 & 0x8 != 0)
+                })
+                .unwrap_or(true);
+            if !visible {
+                continue;
+            }
+            let ink = def.map(|d| d.ink_effect).unwrap_or(0);
+            let (mode, alpha) = match ink {
+                1 => {
+                    let v = def.map(|d| d.ink_blend.min(128)).unwrap_or(128) as u32;
+                    (0, (255 * (128 - v) / 128) as u8)
+                }
+                9 => (1, 255),
+                11 => (2, 255),
+                _ => (0, 255),
+            };
             blit(
                 &mut canvas,
                 width,
@@ -1511,6 +1753,8 @@ impl GameBuilder {
                 raw,
                 inst.x - hot_x as i32,
                 inst.y - hot_y as i32,
+                mode,
+                alpha,
             );
             drawn += 1;
         }
@@ -1564,7 +1808,8 @@ fn inflate(data: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Alpha-blend one RGBA image onto the canvas at `(dx, dy)`.
+/// Draw one RGBA image onto the canvas at `(dx, dy)`. `mode` matches the
+/// runtime: 0 normal alpha, 1 add (src*a + dst), 2 subtract (dst - src*dst).
 fn blit(
     canvas: &mut [u8],
     cw: usize,
@@ -1572,6 +1817,8 @@ fn blit(
     img: &image::RawImage,
     dx: i32,
     dy: i32,
+    mode: u8,
+    alpha: u8,
 ) {
     for y in 0..img.height as i32 {
         let cy = dy + y;
@@ -1585,17 +1832,29 @@ fn blit(
             }
             let s = ((y as usize) * img.width as usize + x as usize) * 4;
             let d = ((cy as usize) * cw + cx as usize) * 4;
-            let a = img.rgba[s + 3] as u32;
+            let a = img.rgba[s + 3] as u32 * alpha as u32 / 255;
             if a == 0 {
                 continue;
             }
-            if a == 255 {
-                canvas[d..d + 4].copy_from_slice(&img.rgba[s..s + 4]);
-                continue;
-            }
-            let inv = 255 - a;
-            for k in 0..3 {
-                canvas[d + k] = ((img.rgba[s + k] as u32 * a + canvas[d + k] as u32 * inv) / 255) as u8;
+            let src = |k: usize| img.rgba[s + k] as u32;
+            match mode {
+                1 => {
+                    for k in 0..3 {
+                        canvas[d + k] = (canvas[d + k] as u32 + src(k) * a / 255).min(255) as u8;
+                    }
+                }
+                2 => {
+                    for k in 0..3 {
+                        let dst = canvas[d + k] as u32;
+                        canvas[d + k] = dst.saturating_sub(src(k) * dst / 255) as u8;
+                    }
+                }
+                _ => {
+                    let inv = 255 - a;
+                    for k in 0..3 {
+                        canvas[d + k] = ((src(k) * a + canvas[d + k] as u32 * inv) / 255) as u8;
+                    }
+                }
             }
             canvas[d + 3] = 255;
         }

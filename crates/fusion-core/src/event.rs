@@ -28,6 +28,33 @@ pub const CMP_LOWER: i16 = 3;
 pub const CMP_GREATER_OR_EQUAL: i16 = 4;
 pub const CMP_GREATER: i16 = 5;
 
+/// `no_std` power: Fusion only uses integer exponents in this game.
+fn pow(base: f64, exp: f64) -> f64 {
+    let ax = if exp < 0.0 { -exp } else { exp };
+    if ax > 64.0 || (ax as i64 as f64) != ax {
+        return base;
+    }
+    let mut e = ax as u32;
+    let mut result = 1.0f64;
+    let mut b = base;
+    while e > 0 {
+        if e & 1 != 0 {
+            result *= b;
+        }
+        b *= b;
+        e >>= 1;
+    }
+    if exp < 0.0 {
+        if result == 0.0 {
+            0.0
+        } else {
+            1.0 / result
+        }
+    } else {
+        result
+    }
+}
+
 fn compare(a: f64, b: f64, op: i16) -> bool {
     match op {
         CMP_EQUAL => a == b,
@@ -110,6 +137,46 @@ impl<'a> Runtime<'a> {
             self.start_pass = false;
         }
         self.events_once.clear();
+        // AnimationFinished is an event that happened during this pass. Every
+        // condition may read it, so clear it only after the whole pass.
+        for inst in &mut self.instances {
+            inst.anim_finished = false;
+        }
+    }
+
+    /// Run only the events whose first condition is OnLoop for `name`.
+    fn run_loop_events(&mut self, name: &str) {
+        let Some(frame) = self.game.frames.get(self.frame_index) else {
+            return;
+        };
+        let groups: &'a [EventGroup] = &frame.events;
+        let saved = self.loop_name.take();
+        self.loop_name = Some(String::from(name));
+        for group in groups {
+            if self.quit || self.frame_jump.is_some() {
+                break;
+            }
+            if group.flags & 0x4000 != 0 {
+                continue;
+            }
+            if group.group_path.iter().any(|id| !self.group_is_active(*id)) {
+                continue;
+            }
+            let is_loop = group
+                .conditions
+                .first()
+                .map(|c| {
+                    c.object_type == -1
+                        && c.num == -16
+                        && self.param_text(&c.params, 0).as_deref() == Some(name)
+                })
+                .unwrap_or(false);
+            if !is_loop {
+                continue;
+            }
+            self.run_event(group);
+        }
+        self.loop_name = saved;
     }
 
     fn run_event(&mut self, group: &'a EventGroup) {
@@ -169,19 +236,37 @@ impl<'a> Runtime<'a> {
         let negate = cond.other_flags & 0x01 != 0;
         let result = match (cond.object_type, cond.num) {
             (-3, -1) => self.start_pass,
+            // "NotAlways" is a marker condition, not a negation. Anaconda
+            // treats it as true, and it gates many normal per-tick groups.
+            (-1, -7) => true,
             (-1, -1) => true,
             (-1, -3) => {
                 let a = self.eval_param_number(&cond.params, 0, scope)?;
                 let (op, b) = self.eval_compare(&cond.params, 1, scope)?;
                 compare(a, b, op)
             }
+            // Fixed global comparisons: the operator is in the condition
+            // number, not in the parameter.
             (-1, -28) | (-1, -29) | (-1, -30) | (-1, -31) | (-1, -32) | (-1, -33) => {
                 let index = self.param_index(&cond.params, 0).ok_or(key)?;
                 let a = self.global_number(index);
-                let (op, b) = self.eval_compare(&cond.params, 1, scope)?;
+                let b = self.eval_param_number(&cond.params, 1, scope)?;
+                let op = match cond.num {
+                    -28 => CMP_EQUAL,
+                    -29 => CMP_DIFFERENT,
+                    -30 => CMP_LOWER_OR_EQUAL,
+                    -31 => CMP_LOWER,
+                    -32 => CMP_GREATER_OR_EQUAL,
+                    _ => CMP_GREATER,
+                };
                 compare(a, b, op)
             }
             (-1, -6) => self.first_time_once(cond),
+            // OnLoop "name": true while that fast loop runs.
+            (-1, -16) => {
+                let name = self.param_text(&cond.params, 0).unwrap_or_default();
+                self.loop_name.as_deref() == Some(name.as_str())
+            }
             (2, -42) | (2, -27) => {
                 let info = cond.object_info;
                 let index = self.param_index(&cond.params, 0).ok_or(key)?;
@@ -261,10 +346,131 @@ impl<'a> Runtime<'a> {
                 scope.restrict(self, other, &keep_right);
                 any
             }
+            // AnimationFinished: true during the pass when a finite
+            // animation reaches its last frame. It names the animation.
+            (2, -2) => {
+                let info = cond.object_info;
+                let want = self.param_index(&cond.params, 0).map(|v| v as u16);
+                let cands = scope.resolve(self, info);
+                let mut keep = Vec::new();
+                for h in cands {
+                    let done = self
+                        .instance(h)
+                        .map(|i| i.anim_finished && want.map_or(true, |w| i.finished_anim == w))
+                        .unwrap_or(false);
+                    if done {
+                        keep.push(h);
+                    }
+                }
+                let any = !keep.is_empty();
+                scope.restrict(self, info, &keep);
+                any
+            }
+            // AnimationPlaying: the instance's current animation is `want`.
+            // This is an animation-number test in Fusion, not a stopped test.
+            (2, -3) => {
+                let info = cond.object_info;
+                let want = self.param_index(&cond.params, 0).map(|v| v as u16);
+                let cands = scope.resolve(self, info);
+                let mut keep = Vec::new();
+                for h in cands {
+                    if self
+                        .instance(h)
+                        .map(|i| want.map_or(false, |w| i.animation == w))
+                        .unwrap_or(false)
+                    {
+                        keep.push(h);
+                    }
+                }
+                let any = !keep.is_empty();
+                scope.restrict(self, info, &keep);
+                any
+            }
+            // FacingInDirection: parameter is a 32-bit direction mask.
+            (2, -8) => {
+                let info = cond.object_info;
+                let mask = self.eval_param_number(&cond.params, 0, scope)? as u32;
+                let cands = scope.resolve(self, info);
+                let mut keep = Vec::new();
+                for h in cands {
+                    if self
+                        .instance(h)
+                        .map(|i| i.direction < 32 && (mask >> i.direction) & 1 != 0)
+                        .unwrap_or(false)
+                    {
+                        keep.push(h);
+                    }
+                }
+                let any = !keep.is_empty();
+                scope.restrict(self, info, &keep);
+                any
+            }
+            (2, -28) | (2, -29) => {
+                let info = cond.object_info;
+                let want = cond.num == -29;
+                let cands = scope.resolve(self, info);
+                let mut keep = Vec::new();
+                for h in cands {
+                    if self.instance(h).map(|i| i.visible == want).unwrap_or(false) {
+                        keep.push(h);
+                    }
+                }
+                let any = !keep.is_empty();
+                scope.restrict(self, info, &keep);
+                any
+            }
             (-6, -1) => {
                 let code = self.param_index(&cond.params, 0).unwrap_or(-1);
                 code >= 0 && self.key_pressed(code as usize)
             }
+            // Mouse conditions: the Switch frontend supplies a virtual cursor.
+            (-6, -4) => {
+                let Some(info) = self.param_object(&cond.params, 0) else {
+                    return Ok(false);
+                };
+                match self.hovered(info) {
+                    Some(h) => {
+                        scope.restrict(self, info, &[h]);
+                        true
+                    }
+                    None => false,
+                }
+            }
+            (-6, -7) => {
+                let Some(info) = self.param_object(&cond.params, 0) else {
+                    return Ok(false);
+                };
+                if !self.mouse_left_pressed {
+                    false
+                } else {
+                    match self.hovered(info) {
+                        Some(h) => {
+                            scope.restrict(self, info, &[h]);
+                            true
+                        }
+                        None => false,
+                    }
+                }
+            }
+            (-6, -5) => {
+                let Some(info) = self.param_object(&cond.params, 0) else {
+                    return Ok(false);
+                };
+                if !self.mouse_right_pressed {
+                    false
+                } else {
+                    match self.hovered(info) {
+                        Some(h) => {
+                            scope.restrict(self, info, &[h]);
+                            true
+                        }
+                        None => false,
+                    }
+                }
+            }
+            // Sound conditions are false while the port is silent.
+            (-2, _) => false,
+            (-6, -9) => self.any_key_pressed(),
             (-6, -2) => {
                 let code = self.param_index(&cond.params, 0).unwrap_or(-1);
                 code >= 0 && self.key_down(code as usize)
@@ -300,7 +506,7 @@ impl<'a> Runtime<'a> {
                 self.group_is_active(id)
             }
             // No menu bar and no mouse on the Switch: these stay false.
-            (-1, -14) | (-6, -4) | (-6, -7) | (-6, -9) => false,
+            (-1, -14) | (-6, -3) => false,
             (2, -1) => {
                 let info = cond.object_info;
                 let (op, b) = self.eval_compare(&cond.params, 0, scope)?;
@@ -370,6 +576,111 @@ impl<'a> Runtime<'a> {
                         _ => old.wrapping_sub(v),
                     };
                     self.set_alterable(h, index, new);
+                }
+            }
+            (2, 65) => {
+                let Ok(value) = self.eval_param_number(&action.params, 0, scope) else {
+                    return;
+                };
+                for h in targets {
+                    if let Some(i) = self.instance_mut(h) {
+                        i.alpha = value.clamp(0.0, 255.0) as i32;
+                    }
+                }
+            }
+            // 2/85 SetScale, 2/86 SetXScale, 2/87 SetYScale.
+            (2, 85) | (2, 86) | (2, 87) => {
+                let Ok(value) = self.eval_param_number(&action.params, 0, scope) else {
+                    return;
+                };
+                let v = value as f32;
+                for h in targets {
+                    let Some((image, old_x, old_y)) = self
+                        .instance(h)
+                        .map(|i| (i.image, i.scale_x, i.scale_y))
+                    else {
+                        continue;
+                    };
+                    let (sx, sy) = match action.num {
+                        86 => (v, old_y),
+                        87 => (old_x, v),
+                        _ => (v, v),
+                    };
+                    let sx = if sx > 0.0 { sx } else { 1.0 };
+                    let sy = if sy > 0.0 { sy } else { 1.0 };
+                    let Some(img) = self.game.images.get(image as usize) else { continue };
+                    let (iw, ih) = (img.width as f32, img.height as f32);
+                    let (iox, ioy) = (img.hot_x as f32, img.hot_y as f32);
+                    if let Some(inst) = self.instance_mut(h) {
+                        inst.scale_x = sx;
+                        inst.scale_y = sy;
+                        inst.width = (iw * sx) as i32;
+                        inst.height = (ih * sy) as i32;
+                        inst.offset_x = (iox * sx) as i32;
+                        inst.offset_y = (ioy * sy) as i32;
+                    }
+                }
+            }
+            // Counter debug cleanup action used on the hidden debug counters.
+            (7, 24) => {}
+            // 2/15 StopAnimation, 2/16 StartAnimation. Start only clears the
+            // explicit stop; it does not restart a finite animation that has
+            // already ended (Fusion keeps that at its last frame).
+            (2, 15) | (2, 16) => {
+                let stop = action.num == 15;
+                for h in targets {
+                    if let Some(i) = self.instance_mut(h) {
+                        i.anim_stopped = stop;
+                    }
+                }
+            }
+            (2, 40) => {
+                let Ok(value) = self.eval_param_number(&action.params, 0, scope) else {
+                    return;
+                };
+                for h in targets {
+                    if let Some(i) = self.instance_mut(h) {
+                        i.frame = value.max(0.0) as u16;
+                        i.force_frame = true;
+                        i.anim_done = false;
+                    }
+                    self.sync_image(h);
+                }
+            }
+            (2, 41) => {
+                for h in targets {
+                    if let Some(i) = self.instance_mut(h) {
+                        i.force_frame = false;
+                    }
+                }
+            }
+            (2, 18) => {
+                let dir = self.eval_param_number(&action.params, 0, scope).unwrap_or(0.0) as u16;
+                for h in targets {
+                    self.set_direction(h, dir);
+                }
+            }
+            // RestoreAnimation / RestoreDirection / RestoreSpeed.
+            (2, 20) | (2, 21) | (2, 22) => {
+                for h in targets {
+                    if let Some(i) = self.instance_mut(h) {
+                        i.anim_stopped = false;
+                        i.force_frame = false;
+                    }
+                    self.sync_image(h);
+                }
+            }
+            // BringToFront / BringToBack inside the current layer.
+            (2, 57) | (2, 58) => {
+                let z = if action.num == 57 {
+                    self.instances.iter().map(|i| i.z).max().unwrap_or(0) + 1
+                } else {
+                    self.instances.iter().map(|i| i.z).min().unwrap_or(0) - 1
+                };
+                for h in targets {
+                    if let Some(i) = self.instance_mut(h) {
+                        i.z = z;
+                    }
                 }
             }
             (2, 35) | (2, 36) => {
@@ -461,6 +772,77 @@ impl<'a> Runtime<'a> {
                     self.set_counter(h, new);
                 }
             }
+            // System: set global value (index, value).
+            (-1, 27) => {
+                let Some(index) = self.param_index(&action.params, 0) else {
+                    return;
+                };
+                let Ok(value) = self.eval_param_number(&action.params, 1, scope) else {
+                    return;
+                };
+                if index >= 0 {
+                    let idx = index as usize;
+                    if idx < self.globals.len() {
+                        self.globals[idx] = value as i32;
+                    }
+                }
+            }
+            // Ini object (kcini.mfx): 86 = set file, 80/93 = set current
+            // group, 87 = set value, 89 = set string. In memory for now.
+            (34, 86) => {
+                if let Some(t) = self.param_text(&action.params, 0) {
+                    self.ini_file = t;
+                }
+            }
+            (34, 80) | (34, 93) => {
+                if let Some(t) = self.param_text(&action.params, 0) {
+                    self.ini_group = t;
+                }
+            }
+            (34, 87) => {
+                let key = self.param_text(&action.params, 0).unwrap_or_default();
+                let value = self.eval_param_number(&action.params, 1, scope).unwrap_or(0.0);
+                let text = alloc::format!("{}", value as i64);
+                self.ini_set(&key, &text);
+            }
+            (34, 89) => {
+                let key = self.param_text(&action.params, 0).unwrap_or_default();
+                let value = self.param_text(&action.params, 1).unwrap_or_default();
+                self.ini_set(&key, &value);
+            }
+            // Sound: the port is silent for now. The actions still count as
+            // handled so event flow matches the game.
+            (-2, _) => {}
+            // Window title (Window Control object).
+            (36, 98) => {}
+            // Display settings: no menu bar or window on the Switch.
+            (-3, 8) | (-3, 9) | (-3, 19) | (-3, 20) => {}
+            // Create object at X/Y. The position block ends with the object
+            // handle and an optional parent handle; the parent decides the layer.
+            (-5, 0) => {
+                let ints = self.param_ints(&action.params, 0).unwrap_or_default();
+                if ints.len() < 12 {
+                    return;
+                }
+                // Layout after `read_position`: parent (0), flags (1), x (2),
+                // y (3), slope (4), angle (5), direction (6), parent type (7),
+                // parent list (8), layer (9), then the extra word (10) and the
+                // object handle (11). The extra word is not an instance count
+                // in this game; creation always makes one object.
+                let object_info = ints[11] as u16;
+                let parent = ints.get(8).copied().unwrap_or(0) as u16;
+                let (x, y) = (ints.get(2).copied().unwrap_or(0), ints.get(3).copied().unwrap_or(0));
+                // Parent handle 0 means "no parent"; handle 0 is also a valid
+                // instance (a counter here), so do not inherit its layer.
+                let layer = parent
+                    .checked_sub(1)
+                    .and_then(|_| self.instance(parent).map(|i| i.layer))
+                    .or_else(|| self.default_layer(object_info))
+                    .unwrap_or_else(|| ints.get(9).copied().unwrap_or(0) as i16);
+                self.create_instance(object_info, x, y, layer);
+            }
+            // Hide or show the Windows mouse pointer: the Switch draws its own.
+            (-6, 0) | (-6, 1) => {}
             (-4, 1) => {
                 let delay = self
                     .params_number(&action.params)
@@ -469,6 +851,26 @@ impl<'a> Runtime<'a> {
                 self.add_timer(name, delay);
             }
             (-1, 0) => {}
+            // StartLoop "name", N: run the OnLoop events of that name N times.
+            (-1, 14) => {
+                let name = self.param_text(&action.params, 0).unwrap_or_default();
+                let count = self
+                    .eval_param_number(&action.params, 1, scope)
+                    .unwrap_or(0.0) as i64;
+                if name.is_empty() || count <= 0 || count > 100_000 || self.loop_depth >= 8 {
+                    return;
+                }
+                self.loop_depth += 1;
+                for i in 0..count {
+                    self.loop_indices.insert(name.clone(), i as i32);
+                    self.run_loop_events(&name);
+                    if self.quit || self.frame_jump.is_some() {
+                        break;
+                    }
+                }
+                self.loop_indices.remove(&name);
+                self.loop_depth -= 1;
+            }
             (-1, 6) | (-1, 7) => {
                 let Some(id) = self.group_param(&action.params) else {
                     return;
@@ -477,7 +879,13 @@ impl<'a> Runtime<'a> {
             }
             (-3, 2) => {
                 if let Ok(n) = self.eval_param_number(&action.params, 0, scope) {
-                    let n = n as usize;
+                    let handle = n as i32;
+                    let n = self
+                        .game
+                        .frames
+                        .iter()
+                        .position(|f| f.handle as i32 == handle)
+                        .unwrap_or(handle.max(0) as usize);
                     if n < self.game.frames.len() {
                         self.frame_jump = Some(n);
                     }
@@ -527,6 +935,11 @@ impl<'a> Runtime<'a> {
     }
 
     fn eval_items(&mut self, items: &[Expr], scope: &Scope) -> Result<f64, OpKey> {
+        // Ini object value: the next item carries the key as a string literal.
+        if !items.is_empty() && items[0].object_type == 34 && items[0].num == 82 {
+            let key = items.get(1).and_then(|i| i.text.clone()).unwrap_or_default();
+            return Ok(self.ini_number(&key));
+        }
         if items.is_empty() {
             return Ok(0.0);
         }
@@ -560,7 +973,7 @@ impl<'a> Runtime<'a> {
                         acc % rhs
                     }
                 }
-                12 => acc.powf(rhs),
+                12 => pow(acc, rhs),
                 _ => return Err(OpKey { object_type: 0, num: op }),
             };
             i += 2;
@@ -587,6 +1000,10 @@ impl<'a> Runtime<'a> {
                 24 => {
                     let index = item.index.unwrap_or(0);
                     Ok(self.global_number(index as i32))
+                }
+                46 => {
+                    let name = item.text.clone().unwrap_or_default();
+                    Ok(self.loop_indices.get(&name).copied().unwrap_or(0) as f64)
                 }
                 60 => Ok(0.0),
                 _ => Err(key),
@@ -619,12 +1036,17 @@ impl<'a> Runtime<'a> {
                     Err(key)
                 }
             },
+            // Sound expressions: silent port returns 0 (no channel playing).
+            -2 => Ok(0.0),
             -6 => match item.num {
-                0 | 1 => Ok(0.0),
+                0 => Ok(self.mouse_x as f64),
+                1 => Ok(self.mouse_y as f64),
                 _ => Err(key),
             },
             handle if handle >= 0 => {
-                let h = handle as u16;
+                // The item body stores the real object handle (for example
+                // 109 for Active); `object_type` is only its class (2).
+                let h = item.handle.map(|v| v as u16).unwrap_or(handle as u16);
                 let picked = scope.picked(h);
                 let target = match picked {
                     Some(list) => list.first().copied(),
@@ -815,16 +1237,49 @@ impl<'a> Runtime<'a> {
     }
 
     fn set_animation(&mut self, handle: u16, animation: u16) {
+        let repeat = self
+            .instance(handle)
+            .and_then(|i| self.object_def(i.object_info).map(|d| (d, i.direction)))
+            .and_then(|(d, dir)| {
+                d.animations
+                    .iter()
+                    .find(|a| a.index == animation)
+                    .and_then(|a| a.directions.get(dir as usize))
+            })
+            .map(|d| d.repeat);
         if let Some(i) = self.instance_mut(handle) {
             i.animation = animation;
             i.frame = 0;
+            i.force_frame = false;
+            i.anim_stopped = false;
+            i.anim_done = false;
+            i.loops_left = repeat.unwrap_or(0);
         }
+        self.sync_image(handle);
     }
 
     fn set_direction(&mut self, handle: u16, direction: u16) {
+        let repeat = self
+            .instance(handle)
+            .and_then(|i| self.object_def(i.object_info).map(|d| (d, i.animation)))
+            .and_then(|(d, anim)| {
+                d.animations
+                    .iter()
+                    .find(|a| a.index == anim)
+                    .and_then(|a| a.directions.get(direction as usize))
+            })
+            .map(|d| d.repeat);
         if let Some(i) = self.instance_mut(handle) {
             i.direction = direction;
+            if let Some(repeat) = repeat {
+                if repeat == 0 {
+                    i.loops_left = 0;
+                } else if i.loops_left <= 0 {
+                    i.loops_left = repeat;
+                }
+            }
         }
+        self.sync_image(handle);
     }
 
     fn overlaps(&self, a: u16, b: u16) -> bool {
@@ -888,6 +1343,7 @@ impl<'a> Runtime<'a> {
 pub const IMPLEMENTED_CONDITIONS: &[(i16, i16)] = &[
     (-3, -1),
     (-1, -1),
+    (-1, -7),
     (-1, -3),
     (-1, -6),
     (-1, -24),

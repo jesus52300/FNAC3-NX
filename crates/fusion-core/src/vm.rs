@@ -15,6 +15,17 @@ use alloc::vec::Vec;
 
 use crate::model::{Frame, Game, GlobalValueKind, ObjectDef, Param};
 
+/// Fusion stores "Visible at start" in the object common new-flags word.
+/// Quick backdrops (type 0) and backdrops (type 1) are always visible;
+/// everything else follows bit 3.
+fn starts_visible(def: Option<&ObjectDef>) -> bool {
+    match def {
+        Some(d) if d.object_type <= 1 => true,
+        Some(d) => d.oc_flags2 & 0x0008 != 0,
+        None => true,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ObjectInstance {
     pub handle: u16,
@@ -34,11 +45,45 @@ pub struct ObjectInstance {
     pub flags: u32,
     pub counter: i32,
     pub alpha: i32,
+    /// Animation stopped by action 2/15 (2/16 starts it again).
+    pub anim_stopped: bool,
+    /// Frame forced by action 2/40 (2/41 restores the normal sequence).
+    pub force_frame: bool,
+    /// The animation reached its last frame on this tick.
+    pub anim_finished: bool,
+    /// Animation index that just finished (conditions name the animation).
+    pub finished_anim: u16,
+    /// Finite animation has ended and holds its last frame. This is not an
+    /// explicit stop (2/15): 2/16 does not make it advance again.
+    pub anim_done: bool,
+    /// Loops left for a finite direction (`repeat` > 0). Unused when the
+    /// direction repeats forever (`repeat` == 0).
+    pub loops_left: i16,
+    /// Draw order inside a layer (BringToFront / BringToBack).
+    pub z: i32,
+    /// Scale from actions 2/85-2/87 (1.0 = original size).
+    pub scale_x: f32,
+    pub scale_y: f32,
     /// Hot spot of the current image.
     pub offset_x: i32,
     pub offset_y: i32,
     pub width: i32,
     pub height: i32,
+}
+
+/// One sprite for the renderer. `image` is an image bank index.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Sprite {
+    pub image: u16,
+    pub alpha: u8,
+    pub _pad: u8,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    /// 0 normal, 1 additive ink, 2 subtractive ink.
+    pub mode: u32,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -60,8 +105,22 @@ pub struct Runtime<'a> {
     pub missing_conditions: Vec<OpKey>,
     pub missing_actions: Vec<OpKey>,
     pub missing_expressions: Vec<OpKey>,
+    /// Ini object state (kcini.mfx). Kept in memory for now; the file is not
+    /// written on the Switch yet. Group names and keys are case-insensitive
+    /// like the Windows profile API.
+    pub ini_file: String,
+    pub ini_group: String,
+    pub ini_values: Vec<(String, String, String)>,
     pub keys_down: [bool; 256],
     pub keys_pressed: [bool; 256],
+    prev_keys_down: [bool; 256],
+    /// Virtual mouse, in frame pixels. The Switch frontend drives it from the
+    /// left stick, the touch screen and the A button.
+    pub mouse_x: f32,
+    pub mouse_y: f32,
+    pub mouse_left: bool,
+    pub mouse_left_pressed: bool,
+    pub mouse_right_pressed: bool,
     pub timers: Vec<(String, f64)>,
     /// Milliseconds since the current frame started (Fusion's timer object).
     pub frame_time_ms: f64,
@@ -73,6 +132,10 @@ pub struct Runtime<'a> {
     pub group_active: BTreeMap<u16, bool>,
     pub start_pass: bool,
     pub events_once: Vec<u32>,
+    /// Fast loop state: current loop name, its index, and a nesting guard.
+    pub loop_name: Option<String>,
+    pub loop_indices: BTreeMap<String, i32>,
+    pub loop_depth: u8,
     pub events_run: u64,
     pub conditions_evaluated: u64,
     pub time_ms: f64,
@@ -81,6 +144,9 @@ pub struct Runtime<'a> {
     /// size comes from the highest index the frame events use.
     pub value_counts: BTreeMap<u16, usize>,
     pub string_counts: BTreeMap<u16, usize>,
+    /// Layers the frame editor put each object on. A runtime-created object
+    /// with no parent inherits its object's editor layer, not layer 0.
+    default_layers: Vec<(u16, i16)>,
     ticks: u64,
 }
 
@@ -108,8 +174,17 @@ impl<'a> Runtime<'a> {
             missing_conditions: Vec::new(),
             missing_actions: Vec::new(),
             missing_expressions: Vec::new(),
+            ini_file: String::new(),
+            ini_group: String::new(),
+            ini_values: Vec::new(),
             keys_down,
             keys_pressed: [false; 256],
+            prev_keys_down: [false; 256],
+            mouse_x: 512.0,
+            mouse_y: 384.0,
+            mouse_left: false,
+            mouse_left_pressed: false,
+            mouse_right_pressed: false,
             timers: Vec::new(),
             frame_time_ms: 0.0,
             timer_fired: Vec::new(),
@@ -117,11 +192,15 @@ impl<'a> Runtime<'a> {
             group_active: BTreeMap::new(),
             start_pass: false,
             events_once: Vec::new(),
+            loop_name: None,
+            loop_indices: BTreeMap::new(),
+            loop_depth: 0,
             events_run: 0,
             conditions_evaluated: 0,
             time_ms: 0.0,
             value_counts,
             string_counts,
+            default_layers: Vec::new(),
             ticks: 0,
         }
     }
@@ -140,21 +219,29 @@ impl<'a> Runtime<'a> {
         self.timer_fired.clear();
         self.timer_every.clear();
         self.group_active.clear();
+        self.default_layers.clear();
         self.ticks = 0;
         let Some(frame) = self.frame() else { return };
+        for inst in &frame.instances {
+            self.default_layers.push((inst.object_info, inst.layer));
+        }
         for g in &frame.groups {
             // Bit 0 of the group header flags means "deactivated at start".
             self.group_active.insert(g.id, g.flags & 1 == 0);
         }
         for inst in &frame.instances {
             let def = self.object_def(inst.object_info);
-            let image = def
-                .and_then(|d| d.animations.first())
-                .and_then(|a| a.directions.first())
-                .and_then(|d| d.frames.first())
-                .copied()
-                .unwrap_or(0);
-            let img = self.game.images.get(image as usize);
+            // Fusion can place an object in the frame editor without creating
+            // it at startup. Events can still create it later.
+            if def
+                .map(|d| d.do_not_create_at_start)
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            let (image, off_x, off_y, width, height) = def
+                .map(|d| self.initial_image(d))
+                .unwrap_or((0, 0, 0, 0, 0));
             let value_count = self
                 .value_counts
                 .get(&inst.object_info)
@@ -171,14 +258,18 @@ impl<'a> Runtime<'a> {
             values.resize(value_count, 0);
             let mut strings = def.map(|d| d.strings.clone()).unwrap_or_default();
             strings.resize(string_count, String::new());
+            let start_anim = def
+                .and_then(|d| d.animations.first())
+                .map(|a| a.index)
+                .unwrap_or(0);
             self.instances.push(ObjectInstance {
                 handle: inst.handle,
                 object_info: inst.object_info,
                 x: inst.x,
                 y: inst.y,
                 layer: inst.layer,
-                visible: true,
-                animation: 0,
+                visible: starts_visible(def),
+                animation: start_anim,
                 direction: 0,
                 frame: 0,
                 image,
@@ -187,12 +278,58 @@ impl<'a> Runtime<'a> {
                 flags: 0,
                 counter: def.and_then(|d| d.counter.as_ref()).map(|c| c.initial).unwrap_or(0),
                 alpha: 255,
-                offset_x: img.map(|i| i.hot_x as i32).unwrap_or(0),
-                offset_y: img.map(|i| i.hot_y as i32).unwrap_or(0),
-                width: img.map(|i| i.width as i32).unwrap_or(0),
-                height: img.map(|i| i.height as i32).unwrap_or(0),
+                anim_stopped: false,
+                force_frame: false,
+                anim_finished: false,
+                finished_anim: 0,
+                anim_done: false,
+                loops_left: def
+                    .and_then(|d| d.animations.first())
+                    .and_then(|a| a.directions.first())
+                    .map(|d| d.repeat)
+                    .unwrap_or(0),
+                z: 0,
+                scale_x: 1.0,
+                scale_y: 1.0,
+                offset_x: off_x,
+                offset_y: off_y,
+                width,
+                height,
             });
         }
+    }
+
+    /// First picture of an object: its backdrop image, or animation 0 / frame 0.
+    fn initial_image(&self, def: &crate::model::ObjectDef) -> (u16, i32, i32, i32, i32) {
+        if let Some(bd) = &def.backdrop {
+            return (bd.image.max(0) as u16, 0, 0, bd.width, bd.height);
+        }
+        let image = def
+            .animations
+            .first()
+            .and_then(|a| a.directions.first())
+            .and_then(|d| d.frames.first())
+            .copied()
+            .unwrap_or(0);
+        let img = self.game.images.get(image as usize);
+        (
+            image,
+            img.map(|i| i.hot_x as i32).unwrap_or(0),
+            img.map(|i| i.hot_y as i32).unwrap_or(0),
+            img.map(|i| i.width as i32).unwrap_or(0),
+            img.map(|i| i.height as i32).unwrap_or(0),
+        )
+    }
+
+    /// Layer the frame editor put an object on, even when it is not created
+    /// at start. Runtime creations stay on that layer unless a parent says
+    /// otherwise. Lower layer numbers draw in front.
+    pub fn default_layer(&self, object_info: u16) -> Option<i16> {
+        self.default_layers
+            .iter()
+            .filter(|(info, _)| *info == object_info)
+            .map(|(_, layer)| *layer)
+            .max()
     }
 
     /// Start or restart the current frame and run its start-of-frame events.
@@ -208,21 +345,207 @@ impl<'a> Runtime<'a> {
     /// Advance one tick: raise key edges, advance animations, run the events.
     pub fn tick(&mut self) {
         self.ticks = self.ticks.wrapping_add(1);
-        self.keys_pressed = [false; 256];
+        for i in 0..256 {
+            self.keys_pressed[i] = self.keys_down[i] && !self.prev_keys_down[i];
+        }
+        self.prev_keys_down = self.keys_down;
         self.time_ms += 1000.0 / self.game.meta.frame_rate.max(1) as f64;
         self.frame_time_ms += 1000.0 / self.game.meta.frame_rate.max(1) as f64;
         self.advance_animations();
         self.run_events(false);
+        self.mouse_left_pressed = false;
+        self.mouse_right_pressed = false;
+    }
+
+    pub fn any_key_pressed(&self) -> bool {
+        self.keys_pressed.iter().any(|k| *k)
+    }
+
+    pub fn any_key_down(&self) -> bool {
+        self.keys_down.iter().any(|k| *k)
+    }
+
+    /// Image index, hot spot and size for an animation position.
+    fn image_for(
+        &self,
+        object_info: u16,
+        animation: u16,
+        direction: u16,
+        frame: u16,
+    ) -> Option<(u16, i32, i32, i32, i32)> {
+        let def = self.object_def(object_info)?;
+        let anim = def.animations.iter().find(|a| a.index == animation)?;
+        let dir = anim.directions.get(direction as usize)?;
+        let image = *dir.frames.get(frame as usize).or_else(|| dir.frames.first())?;
+        let img = self.game.images.get(image as usize)?;
+        Some((image, img.hot_x as i32, img.hot_y as i32, img.width as i32, img.height as i32))
+    }
+
+    /// Refresh an instance's current image after its animation changed.
+    pub fn sync_image(&mut self, handle: u16) {
+        let Some(inst) = self.instance(handle) else { return };
+        let (object_info, animation, direction, frame) =
+            (inst.object_info, inst.animation, inst.direction, inst.frame);
+        let Some((image, ox, oy, w, h)) = self.image_for(object_info, animation, direction, frame)
+        else {
+            return;
+        };
+        if let Some(inst) = self.instance_mut(handle) {
+            inst.image = image;
+            inst.offset_x = (ox as f32 * inst.scale_x) as i32;
+            inst.offset_y = (oy as f32 * inst.scale_y) as i32;
+            inst.width = (w as f32 * inst.scale_x) as i32;
+            inst.height = (h as f32 * inst.scale_y) as i32;
+        }
+    }
+
+    /// Create an instance at frame position, the way Fusion's "create object"
+    /// action does. `parent` only chooses the layer, as in the original.
+    pub fn create_instance(
+        &mut self,
+        object_info: u16,
+        x: i32,
+        y: i32,
+        layer: i16,
+    ) -> Option<u16> {
+        self.object_def(object_info)?;
+        let next = self.instances.iter().map(|i| i.handle as u32).max().unwrap_or(0) + 1;
+        if next > u16::MAX as u32 {
+            return None;
+        }
+        let handle = next as u16;
+        let def = self.object_def(object_info)?;
+        let (image, off_x, off_y, width, height) = self.initial_image(def);
+        let value_count = self
+            .value_counts
+            .get(&object_info)
+            .copied()
+            .unwrap_or(0)
+            .max(def.values.len());
+        let string_count = self
+            .string_counts
+            .get(&object_info)
+            .copied()
+            .unwrap_or(0)
+            .max(def.strings.len());
+        let mut values = def.values.clone();
+        values.resize(value_count, 0);
+        let mut strings = def.strings.clone();
+        strings.resize(string_count, String::new());
+        let start_anim = def.animations.first().map(|a| a.index).unwrap_or(0);
+        self.instances.push(ObjectInstance {
+            handle,
+            object_info,
+            x,
+            y,
+            layer,
+            visible: true,
+            animation: start_anim,
+            direction: 0,
+            frame: 0,
+            image,
+            values,
+            strings,
+            flags: 0,
+            counter: def.counter.as_ref().map(|c| c.initial).unwrap_or(0),
+            alpha: 255,
+            anim_stopped: false,
+            force_frame: false,
+            anim_finished: false,
+            finished_anim: 0,
+            anim_done: false,
+            loops_left: def
+                .animations
+                .first()
+                .and_then(|a| a.directions.first())
+                .map(|d| d.repeat)
+                .unwrap_or(0),
+            z: 0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            offset_x: off_x,
+            offset_y: off_y,
+            width,
+            height,
+        });
+        Some(handle)
+    }
+
+    /// Visible sprites in draw order. In Fusion the first created instance of
+    /// a layer sits at the back, background objects always draw before the
+    /// actives of their layer, and BringToFront raises `z` so the sprite is
+    /// drawn later. This is the order Anaconda's player uses (Layer.draw
+    /// draws `backInstances` then `instances` in list order) and the order the
+    /// original menu image shows (title over its background).
+    pub fn collect_sprites(&self, out: &mut [Sprite]) -> usize {
+        let mut order: Vec<usize> = (0..self.instances.len()).collect();
+        order.sort_by_key(|&i| {
+            let inst = &self.instances[i];
+            let backdrop = self
+                .object_def(inst.object_info)
+                .map(|d| d.object_type <= 1)
+                .unwrap_or(false);
+            // Fusion layer 1 is the front layer, so higher numbers draw first.
+            (-inst.layer, !backdrop, inst.z, i)
+        });
+        let mut n = 0;
+        for i in order {
+            if n >= out.len() {
+                break;
+            }
+            let inst = &self.instances[i];
+            if !inst.visible || inst.width <= 0 || inst.height <= 0 {
+                continue;
+            }
+            // Only quick backdrops, backdrops, actives and text draw a
+            // sprite. Counters draw digits, and extension objects have no
+            // picture of their own; drawing their placeholder image produces
+            // white squares.
+            let Some(def) = self.object_def(inst.object_info) else { continue };
+            if !matches!(def.object_type, 0 | 1 | 2 | 3) {
+                continue;
+            }
+            // Ink effect from the object header. Fusion's numbers (Anaconda
+            // INK_EFFECTS): 1 semi-transparent, 9 add, 11 subtract.
+            // The semi-transparent parameter runs 0 (opaque) to 128 (invisible).
+            let mut alpha = inst.alpha.clamp(0, 255);
+            let mut mode = 0u32;
+            if def.ink_effect == 1 {
+                let v = def.ink_blend.min(128) as i32;
+                alpha = alpha * (128 - v) / 128;
+            } else if def.ink_effect == 9 {
+                mode = 1;
+            } else if def.ink_effect == 11 {
+                mode = 2;
+            }
+            out[n] = Sprite {
+                image: inst.image,
+                alpha: alpha as u8,
+                _pad: 0,
+                x: inst.x - inst.offset_x,
+                y: inst.y - inst.offset_y,
+                width: inst.width,
+                height: inst.height,
+                mode,
+            };
+            n += 1;
+        }
+        n
     }
 
     fn advance_animations(&mut self) {
-        let Some(defs) = Some(self.game.objects.as_slice()) else { return };
+        let defs = self.game.objects.as_slice();
         for inst in &mut self.instances {
             let Some(def) = defs.iter().find(|o| o.handle == inst.object_info) else {
                 continue;
             };
-            let Some(anim) = def.animations.get(inst.animation as usize) else { continue };
+            let Some(anim) = def.animations.iter().find(|a| a.index == inst.animation) else {
+                continue;
+            };
             let Some(dir) = anim.directions.get(inst.direction as usize) else { continue };
+            if inst.anim_stopped || inst.force_frame || inst.anim_done {
+                continue;
+            }
             let count = dir.frames.len() as u16;
             if count == 0 || dir.min_speed <= 0 {
                 continue;
@@ -232,11 +555,71 @@ impl<'a> Runtime<'a> {
             if period == 0 {
                 continue;
             }
-            if self.ticks % period as u64 == 0 {
-                inst.frame = (inst.frame + 1) % count;
-                inst.image = dir.frames[inst.frame as usize];
+            if self.ticks % period as u64 != 0 {
+                continue;
             }
+            let back_to = (dir.back_to.max(0) as u16).min(count - 1);
+            if inst.frame + 1 < count {
+                inst.frame += 1;
+            } else if dir.repeat == 0 {
+                // repeat 0 loops forever and wraps to the back-to frame.
+                inst.frame = back_to;
+            } else {
+                if inst.loops_left > 0 {
+                    inst.loops_left -= 1;
+                }
+                if inst.loops_left > 0 {
+                    inst.frame = back_to;
+                } else {
+                    // Finite animation ended: report once and hold the last
+                    // frame. It is not a stopped animation (2/15 vs 2/16).
+                    inst.anim_done = true;
+                    inst.anim_finished = true;
+                    inst.finished_anim = inst.animation;
+                }
+            }
+            inst.image = dir.frames[inst.frame as usize];
         }
+        // Refresh hot spots and sizes for every instance.
+        let handles: Vec<u16> = self.instances.iter().map(|i| i.handle).collect();
+        for h in handles {
+            self.sync_image(h);
+        }
+    }
+
+    /// Ini object: read a key from the current group. Missing keys return
+    /// None, so the caller can apply the game's default (usually 0).
+    pub fn ini_get(&self, key: &str) -> Option<&str> {
+        self.ini_values
+            .iter()
+            .rev()
+            .find(|(g, k, _)| {
+                g.eq_ignore_ascii_case(&self.ini_group) && k.eq_ignore_ascii_case(key)
+            })
+            .map(|(_, _, v)| v.as_str())
+    }
+
+    pub fn ini_number(&self, key: &str) -> f64 {
+        self.ini_get(key)
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .unwrap_or(0.0)
+    }
+
+    pub fn ini_set(&mut self, key: &str, value: &str) {
+        let group = self.ini_group.clone();
+        self.ini_set_in(&group, key, value);
+    }
+
+    pub fn ini_set_in(&mut self, group: &str, key: &str, value: &str) {
+        if let Some(e) = self.ini_values.iter_mut().find(|(g, k, _)| {
+            g.eq_ignore_ascii_case(group) && k.eq_ignore_ascii_case(key)
+        }) {
+            e.2.clear();
+            e.2.push_str(value);
+            return;
+        }
+        self.ini_values
+            .push((group.into(), key.into(), value.into()));
     }
 
     pub fn object_def(&self, object_info: u16) -> Option<&'a ObjectDef> {
@@ -249,6 +632,30 @@ impl<'a> Runtime<'a> {
 
     pub fn instance_mut(&mut self, handle: u16) -> Option<&mut ObjectInstance> {
         self.instances.iter_mut().find(|i| i.handle == handle)
+    }
+
+    /// Topmost visible instance of `object_info` under the virtual cursor.
+    pub fn hovered(&self, object_info: u16) -> Option<u16> {
+        let mut best: Option<(i16, u16)> = None;
+        for inst in &self.instances {
+            if inst.object_info != object_info || !inst.visible {
+                continue;
+            }
+            let left = (inst.x - inst.offset_x) as f32;
+            let top = (inst.y - inst.offset_y) as f32;
+            if self.mouse_x < left
+                || self.mouse_x >= left + inst.width as f32
+                || self.mouse_y < top
+                || self.mouse_y >= top + inst.height as f32
+            {
+                continue;
+            }
+            let key = (inst.layer, inst.handle);
+            if best.map(|b| key > b).unwrap_or(true) {
+                best = Some(key);
+            }
+        }
+        best.map(|b| b.1)
     }
 
     pub fn instances_of(&self, object_info: u16) -> Vec<u16> {
@@ -372,9 +779,13 @@ fn scan_param(param: &Param, values: &mut BTreeMap<u16, usize>, strings: &mut BT
             continue;
         }
         let Some(index) = item.index else { continue };
+        let handle = item
+            .handle
+            .map(|h| h as u16)
+            .unwrap_or(item.object_type as u16);
         match item.num {
-            16 => bump(values, item.object_type as u16, index as i32),
-            19 => bump(strings, item.object_type as u16, index as i32),
+            16 => bump(values, handle, index as i32),
+            19 => bump(strings, handle, index as i32),
             _ => {}
         }
     }

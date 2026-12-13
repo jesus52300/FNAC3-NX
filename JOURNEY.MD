@@ -4,6 +4,335 @@ Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`).
 
+## 2026-12-13 — Pack 9 data check, completion report and plan
+
+- Eden first showed `game.fnac rejected (code 2)` for the pack 9 build. Code 2
+  is a failed decode, and the most common cause is an old `game.fnac` left on
+  the SD card next to the new NRO.
+- `fnac_init` now keeps the exact decode error. The NRO also checks the
+  `FNACIR01` magic and the pack number in C before it calls Rust. A stale file
+  now shows `game.fnac is pack 8, this NRO needs 9` instead of a bare code.
+- Built `fnac3recomp_p9b.nro` (SHA-256 `aa4b2e9f…4931c`) and copied it with
+  the pack 9 `game.fnac` and `assets.fnac` into `dist/sd/switch/fnac3/`.
+  The NRO contains both error strings. It was not run on hardware.
+- README now has a completion report: **7 of 14 milestones (50%)**, with the
+  data pipeline marked done and the game systems marked open. It also has the
+  real pack/error behaviour and the current default frame (4, the Menu).
+- Added [PLAN.md](PLAN.md): a weighted order for the next work. Text and
+  counters are first, audio second, save persistence third.
+- Why text is first: `33/80` has 615 uses, `33/3` has 500, `33/66` has 391 and
+  the game has 69 counter objects. The Menu already has the right pages and
+  faces; the missing text layer is what makes it unreadable.
+- Why audio is second: it does not block the Menu, but the Theater Intro has
+  no exit without it, so it blocks the normal game route.
+- Next: implement counter digits, then Text Blitter. Rebuild the data pack and
+  compare the Menu at a fixed tick before the next hardware test.
+
+## 2026-12-13 — Full data audit before implementing
+
+- The new rule is: read the game's own data first, then implement. No menu
+  feature is guessed from a screenshot.
+- `scripts/audit.py` now reads the real dispatch arms in `event.rs`, not just
+  the hand-written opcode lists, so the missing-opcode report is truthful.
+  It also writes `work/audit_objects.tsv` and `work/audit_images.tsv`.
+- Totals: 88 frames, 859 objects, 3,270 images, 138 sounds, 17,320
+  conditions (58 kinds) and 20,953 actions (110 kinds).
+- Biggest missing logic: `-1/-7` NotAlways (239 uses), `2/-23`
+  IsOverlappingBackground (215), `2/-36` CompareAlterableString (14),
+  `2/64` SetEffectParameter (140),
+  `2/19` ForceSpeed (40) and `2/6` SetSpeed (28). The Text Blitter extension
+  is the biggest gap: `33/80` (615), `33/66` (391), `33/3` (500) and `33/1`
+  (42). It draws the game's text, including the menu. Sound, movement and
+  shader effects are still documented gaps. NotAlways is now true, as in
+  Anaconda.
+- **Menu source check:** frame 4 Menu has 42 editor instances, four layers,
+  and 128 events. It contains Button 1..5 pages (images 203, 214, 226, 239,
+  265), face pages (44, 50, 282), the `The Fifth Night` art (779), static and
+  star counters. It does **not** contain the logo text (image 497), big 3
+  (498) or `New Game` strip (536). Those belong only to objects 108 and 47 in
+  frames 10 and 8/21. The PC menu with the red logo is therefore not frame 4;
+  do not copy those images into frame 4. The frame 4 hub is assembled by its
+  own create actions (events 26-30), which the runtime already executes.
+- Next: implement the high-use missing conditions/actions in the order the
+  audit shows, then compare frame 4 at the same tick against the real game.
+
+## 2026-12-13 — Menu showed editor-only objects
+
+- The menu montage came from objects that Fusion marks
+  `DoNotCreateAtStart`. CTFAK and Anaconda both store this as the extra word
+  after the object flags, value 6. The parser read the word and threw it away,
+  so every editor instance was created: unused Button pages, Star Pieces and
+  other overlay art covered the real menu.
+- `ObjectDef` now keeps the flag, `start_frame` skips those instances, and
+  events can still create them later with the normal creation action. The
+  host preview uses the same rule. The menu drops from 42 placed instances to
+  17 created instances.
+- Animation frame numbers are bank indexes, not image handles. An earlier
+  one-off test changed them; it was reverted because the menu effect starts on
+  its full-screen frame (505) and the next image is a particle.
+- The pack layout changed, so `PACK_VERSION` is now 8. Regenerate `game.fnac`
+  with the same decompiler build as the NRO.
+
+## 2026-12-13 — Fresh review: animation state, ink and draw order
+
+- **Animation timing was wrong.** Fusion's direction `repeat` is not a loop
+  flag: `0` means loop forever, `n > 0` means play `n` loops then stop. The
+  runtime had this reversed and reset loops to frame 0. It now tracks
+  `loops_left`, wraps to the direction's `back_to` frame, fires
+  AnimationFinished only when a finite animation ends, and holds the last
+  frame. Ending is not StopAnimation: `2/16` does not make a finished
+  animation advance again, and AnimationPlaying still sees its animation.
+- **Animation lookup by table position was wrong.** The animation table is
+  sparse (many objects start at animation 12), so `animations[number]` missed.
+  Lookup now matches `Animation::index`; a new instance starts on the first
+  stored animation index.
+- **AnimationFinished was consumed by the first condition.** Fusion queues the
+  finish for the event pass, so several conditions can see the same finish.
+  The flag is now cleared after the whole pass, not inside the condition.
+- **AnimationPlaying (`2/-3`) compared the wrong thing.** Anaconda implements
+  it as "current animation index == parameter". The runtime tested
+  "not anim_stopped", so every animation number matched. Fixed.
+- **Removed speculative tinting.** The renderer applied the raw ink colour
+  parameter to every sprite and approximated SimpleMask.fx as a tint. Fusion
+  uses the colour parameter only for HWA/shader effects, and the game has 140
+  SetEffectParameter actions that this tint cannot follow. Sprites now draw
+  untinted; shader effects `2/63` and `2/64` remain unimplemented (the Menu
+  reports `2/64`).
+- **Blend states simplified.** Removed the redundant alpha-factor writes
+  (`dkBlendStateDefaults` already uses One/Zero). Kept exactly three states:
+  normal, ink 9 add (`SrcAlpha/One`) and ink 11 subtract (`DstColor/One`,
+  reverse subtract).
+- **Draw order unchanged and correct.** Layer, then quick backdrops/backdrops,
+  then creation order; first placed is at the back. `2/57`/`2/58` keep working
+  through `z`. `2/59` MoveBehind and `2/60` MoveInFront are still not handled.
+- **Checks:** `cargo check` for fusion-core/format/decompile; Menu (frame 4)
+  300 ticks: 0 missing conditions, missing expression `-1/1`, `-1/10`, action
+  `2/64`; Night (frame 9) 300 ticks: 0 missing. NRO builds.
+
+## 2026-12-13 — Draw order and ink effects verified
+
+- **Ink numbers.** Anaconda's `mmfparser/data/chunkloaders/objectinfo.pyx`
+  defines `ADD_EFFECT = 9`, `SUBTRACT_EFFECT = 11` (0 none, 1 semi-transparent,
+  2 inverted, 3 XOR, 4 AND, 5 OR, 6 replace-transparent, 7 DWord, 8 ANDNOT,
+  10 monochrome, 12 no-replace, 13 shader). Anaconda's `InkEffect.begin()`
+  applies add as `glBlendFunc(SRC_ALPHA, ONE)` and subtract as
+  `REVERSE_SUBTRACT` with `glBlendFunc(DST_COLOR, ONE)`. The runtime's 9/11
+  mapping was right; the subtract blend was wrong (`SRC_ALPHA` factor) and is
+  now `DstColor`, so it computes `dst - src*dst` like the real runtime.
+- **Semi-transparent.** The parameter is 0 (opaque) to 128 (invisible), not a
+  0-255 alpha. Fixed to `alpha * (128 - v) / 128`. This game has no ink-1
+  objects, so it changes no frame today.
+- **Draw order.** Anaconda `player/frame.pyx`: `Frame.draw` draws `self.layers`
+  in file order, and `Layer.draw` draws `backInstances` (background objects)
+  first, then `instances` in list order. Instances are appended in frame-data
+  order, so the first placed object is at the back. Our runtime already used
+  that order; `collect_sprites` now also puts background objects before the
+  actives of their layer. The host preview still had the old reversed guess
+  (earlier objects cover later ones); it now uses the same order, respects
+  `VisibleAtStart`, and applies the three ink modes.
+- **Original image check.** A real menu capture (YouTube storyboard of "FNaC 3
+  OST - Menu Theme", 320x180 per tile) shows the title over the dark
+  background and the red star at the bottom right. That agrees with first
+  placed = back. The menu also shows no bright additive montage at rest, so
+  the ink-9 star pieces are not covering the screen there. The host preview
+  still draws every VisibleAtStart instance because it does not run start-of-
+  frame events; the NRO must be used for the final visual check.
+
+## 2026-12-13 — Milestone 4: the NRO runs in Eden
+
+- First real run: frame 9 (`Frame 2`, a 3072x1024 room panorama) draws in
+  Eden with the game's own images, about 60 fps in the Eden status bar. The
+  output matches the host preview sprite for sprite, so positions, sizes and
+  layer order are correct.
+- Real bugs found on the emulator, in the order they blocked the boot:
+  1. `dkSwapchainCreate` raised a deko3d error while the libnx console owned
+     the display. The game path no longer calls `consoleInit`; the console is
+     only used for fatal data errors before deko3d starts.
+  2. Eden starts an NRO with **no `argv[0]`**, so `romfsInit` fails and the
+     `.dksh` files cannot be opened. `scripts/gen-shaders.sh` now compiles the
+     two GLSL shaders with `uam` and embeds them in the NRO as C arrays. The
+     NRO no longer uses romfs.
+  3. The pre-recorded framebuffer bind lists lived in the same command memory
+     that per-frame recording clears. `dkCmdBufClear` recycled those bytes, so
+     the GPU ran garbage and Eden asserted in `video_core/memory_manager`.
+     The render target is bound at the start of every frame list now.
+  4. `DkVtxBufferState.divisor` was 1, which made every vertex fetch the same
+     element and produced degenerate triangles. It is 0 (per vertex).
+  5. The white 1x1-purpose texture sat at descriptor 4096 of a 4097-entry set.
+     It is now the last of 4096 entries (index 4095), so it samples instead of
+     returning black.
+- A minimal deko3d-only NRO confirmed that Eden does run deko3d (solid red
+  clear, 300 presented frames). The failures above were port bugs, not an
+  emulator limitation. The probe was removed after the test.
+- Texture path: BC1/BC3 bytes go straight to `dkImage` with
+  `dkCmdBufCopyBufferToImage`; alpha images blend with the deko3d default
+  `SrcAlpha`/`InvSrcAlpha` factors.
+- Not verified yet: cursor visibility and the input mapping (stick, A, +),
+  audio, and the Start/Menu chain. Start/Menu still wait on the `kcini` save
+  extension, so the port boots into frame 9.
+
+## 2026-12-13 — Decompilation audit (before more render work)
+
+- Full static audit of the game's event data: 58 condition types (17,320
+  uses) and 110 action types (20,953 uses). 25 conditions and 75 actions have
+  no handler yet. Most unused handlers are minigame, Box2D and platform
+  movement code; the night frames need far fewer.
+- **Frame handle bug.** A "jump to frame" action stores the frame *handle*
+  from the compiled game, not its position in the frame list. The handles are
+  not sequential (frame 0 Start = 70, frame 9 Frame 2 = 10, frame 11 6AM = 1).
+  The runtime now maps the handle to the frame index. Headless run of frame 0
+  now follows the game's own route: tick 1 reads the Ini object and jumps to
+  frame 11 (`6AM`).
+- **Ini object.** `kcini.mfx` is Clickteam's standard Ini object. Its key is
+  stored as an inline string item (`14/49` = "1st", `14/86` = "Vsync",
+  `14/108` = "level"); the expression parser used to drop the string tail.
+  The parser now decodes it. Implemented actions `34/86` (set file), `34/80`
+  and `34/93` (set current group), `34/87` (set value), `34/89` (set string),
+  and expression `34/82` (get value). Storage is in memory for now; the
+  Windows file is `fivecandys3.ini`, group `fivecandys3`.
+- **Window vs frame size.** Frame 9 is 3072x1024 (three rooms in one
+  panorama). The game window is 1024x768 from the application header. The NRO
+  used the frame size as the display size, so it scaled all three rooms into
+  the screen and the room looked like a pile of giant images. It now renders a
+  1024x768 viewport and clips sprites to that rectangle.
+- Frame audit on the real EXE after the fixes:
+  - Menu (frame 4): 43 instances, 1,450 events; missing 2 conditions
+    (`2/-2`, `2/-3`, animation checks) and 3 actions (`2/64`, `-2/12`,
+    `-2/17`, mostly sound and shader parameters).
+  - Night room (frame 9): 56 instances; missing `2/-2`, `-2/-8` (sound
+    channel), `2/85`, `7/24` and sound actions.
+- Next logic work, in order: animation playing/finished conditions, Set
+  Effect Parameter (`2/64`), sound actions as documented no-ops, counter
+  `7/24`, then Text Blitter (`33/*`, menu text) and layer scrolling.
+
+## 2026-12-13 — Code review against a real ACE table
+
+Found the authoritative Fusion ACE name tables in Anaconda
+(`mmfparser/data/chunkloaders/{actions,conditions}/names.py`). They showed
+several runtime handlers were guesses:
+
+- `2/15` is **StopAnimation**, not "set frame". `2/16` starts it.
+- `2/40` is **ForceFrame**, `2/41` restores it. The port used `2/15` for frames.
+- `2/-2` is **AnimationFinished**, not "frame equals N". Frame comparison is
+  `2/-1`. `2/-3` is AnimationPlaying and `2/-8` FacingInDirection (a 32-bit
+direction mask).
+- `2/26` Hide and `2/27` Show were correct; `2/35`/`36` are Enable/DisableFlag;
+  `2/57`/`58` are BringToFront/Back. All are now implemented.
+- **VisibleAtStart** is object common `ocFlags2` bit 3 (`0x0008`). The parser
+  read that word and threw it away, so every object started visible. It is now
+  stored and applied (backdrops always start visible).
+- Fusion stores instances back-to-front inside a layer (first placed = back).
+  The old note here said front-to-back; the later Anaconda player check and the
+  original menu image showed that was wrong. See the draw-order entry above.
+- Counters and extension objects were drawn as sprites using their placeholder
+  image (16x16 white squares). Only backdrops, actives and text now draw.
+- **BC3 block order bug.** The packer wrote the 8-byte colour block before the
+  alpha block. BC3 expects alpha first, so every texture with transparency was
+  garbage on the GPU (the menu became a white striped screen). Fixed and the
+  asset pack was rebuilt.
+
+Still not parsed: per-instance **creation data** (initial animation/frame, ink
+effect, scale, angle). That is why some overlays still look opaque. The next
+decompilation step is chunk `13120` / creation data, then ink effects and
+counter digit rendering.
+
+## 2026-12-13 — Object effects and creation data (findings)
+
+- Parsed chunk **17480 (Object Effects)** for the 35 objects that carry it.
+  Stored effect id, `SimpleMask.fx` colour and fade. `PACK_VERSION` is 7.
+  The later fresh review removed the CPU tint: it cannot follow the animated
+  effect parameters, and the shader path is still missing.
+- Dumped the shader bank (top-level chunk 8771). This EXE contains **eight**
+  shaders: Difference, DirBlur x3, **SimpleMask**, PixelScrambleRev, GrainPS2,
+  FlipX, DirBlur x2, PixelScaler. **There is no star-mask shader.**
+  `SimpleMask.fx` is a colour fade: `rgb = rgb + (fC - rgb) * fFade`; the menu
+  Buttons use it, and their `fFade` is 0.
+- Checked every frame for chunks **13119 / 13120** (Additional Frame Item and
+  Additional Frame Item Instance). They do **not exist** anywhere in this EXE,
+  so this build stores no per-instance creation data (initial animation,
+  frame, scale or angle). Instance data in 13112 is the fixed 20-byte record.
+- The Star Piece objects therefore keep their object animation, and their
+  visual is driven by ink **9** (additive), which the renderer now applies.
+  The dark collage seen before was the raw opaque draw, not a missing mask.
+
+## 2026-12-13 — Ink effects and animation conditions
+
+- **Ink effect parsed** from the object bank header (`inkEffect`, blend and
+  RGB coefficient). `1` applies the blend coefficient as alpha, `9` and `11`
+  set additive/subtractive sprite modes, and the C++ renderer switches its
+  blend state per sprite. This removes the full-screen black covers that made
+  the Menu go dark.
+- **Animation-finished now checks the animation number.** The condition names
+  the animation (`Background 2/-2 [17]`). Before, any one-frame background
+  animation satisfied it, so frame 9 showed all monster scares at start.
+- **Draw order inside a layer is creation order** (first created = back), and
+  `BringToFront` raises the sprite later. The previous reversal put black
+  overlays in front of the Menu.
+- **Menu art still needs Fusion mask/shader effects.** The star pieces are
+  700x900 character images that the game masks into a five-point star with an
+  object shader (chunk 17480), not a simple ink mode. Drawing them raw gives
+  the large dark Candy face. Until that shader is implemented, the test NRO
+  starts in the first night room (frame 9) instead of the Menu.
+- Headless check: frame 9 for 300 ticks runs 3,315 events, **0 unimplemented
+  conditions, expressions and actions**.
+
+## 2026-12-13 — Event parity for the Menu and the night room
+
+- **Expression handles.** An object expression item stores its object handle
+  in the item body (`<2/27>` on Active carries handle `109`). The parser read
+  the word and dropped it, so every object expression read another object (or
+  none). Stored as `Expr.handle`; the VM uses it for lookup and scoping. This
+  fixed the 6AM fade sequence and many action parameters.
+- **Fast loops.** `-1/14` StartLoop (name + count) and `-1/-16` OnLoop now run
+  the matching OnLoop events once per iteration, with `LoopIndex` (`-1/46`).
+  The theater intro uses a 32-iteration "RV" loop.
+- **Global comparison conditions.** `-1/-28`..`-1/-33` take their operator
+  from the condition number, not from the parameter. Fixed equal/not-equal/
+  less/less-equal/greater/greater-equal.
+- Sound is a documented no-op (`-2/*` conditions false, expressions 0, actions
+  ignored). Window title (`36/98`) ignored. `2/85`-`2/87` set scale.
+- Verified headless: Menu (frame 4) and night room (frame 9) run with **0
+  unimplemented conditions, expressions and actions**. The 6AM frame advances
+  after its 4-second timer to the Theater Intro (frame 20, handle 61), which is
+  the game's own route when global value 4 is below 7.
+- The Theater Intro has no exit without the audio engine: its later events
+  test the Active alpha value and night globals only. For this test build the
+  NRO starts on the Menu (frame 4); `start.txt` can select any frame. Frame 0
+  still boots correctly through 6AM to the intro.
+
+## 2026-12-13 — Milestone 3: Rust runtime inside a deko3d NRO
+
+- New `crates/fnac-runtime`: a `no_std` static library with a C ABI for the
+  Switch frontend. It decodes the packed IR, owns the event VM, feeds input and
+  returns a sprite list. It builds for `aarch64-unknown-none` with
+  `-Z build-std=core,alloc` and links into the NRO with devkitA64.
+- New BC1/BC3 image pack (`fusion-format/src/bc.rs`, `assets.rs`): 3,270
+  textures, 646 MB on this game, written as `assets.fnac` next to the IR.
+  Opaque images use BC1, images with alpha use BC3. This keeps the texture
+  working set inside Switch memory; raw RGBA8 would need 2.9 GB.
+- New `nro/source/main.cpp` replaces the old preview blitter. It creates a
+  deko3d swapchain, loads shaders through romfs/`uam`, uploads textures on
+  demand, draws sprites in layer order, paints the frame background and shows
+  the virtual mouse. The Rust runtime ticks once per presented frame.
+- Input mapping: left stick/D-pad/touch move the virtual mouse, A clicks and
+  sends Enter, B sends Escape, X sends Space, Y sends Z, L sends Shift.
+- Event VM additions this pass: mouse-over and click conditions (used 151
+  times by the menu), object creation (`-5/0`), set alpha (`2/65`), set global
+  value (`-1/27`), destroy counter, mouse cursor actions, display settings.
+  Changing an animation now refreshes the image, hot spot and size.
+- The NRO loads `game.fnac` and `assets.fnac` from its own folder,
+  `sdmc:/switch/fnac3/`, `sdmc:/switch/` or `sdmc:/`. `start.txt` selects a
+  frame (default 9, the night room).
+- Why not the menu yet: frame 0 (`Start`) and the menu UI depend on the
+  `kcini` INI object (`34/82` and friends). Its save-file key encoding is not
+  decoded yet, so those conditions fail and creation events never run. The
+  night frame 9 has real instances and runs without that dependency.
+- Build fixes: single-pass Makefile (paths with spaces work), quoted include
+  and library paths, Rust relocation model `static`, `-z notext`, libnx
+  `malloc` as the global allocator, and libnx `abort` in the panic handler.
+- Not verified yet: the NRO has not been run. Builds clean; texture upload and
+  deko3d output need a test on Eden/hardware.
+
 ## 2026-12-13 — Milestone 2 step 2: frame timer and event groups
 
 - Timer object conditions now run: `-4/-1` (timer greater than N ms),

@@ -1,4 +1,5 @@
 # The repository never holds game data or anything derived from it.
+original/
 original game/
 work/
 build/
@@ -23,7 +24,17 @@ romfs/
 target/
 **/target/
 
+# Python
+__pycache__/
+*.pyc
+
 dist/
 nro/build/
+nro/.map
+nro/source/shaders_data.h
+nro/deko_test/
+*.log
+nro/romfs/
 nro/*.elf
 nro/*.nacp
+nro/*.lst

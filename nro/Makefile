@@ -1,6 +1,11 @@
 #---------------------------------------------------------------------------------
-.SUFFIXES:
+# FNAC 3 recomp — Nintendo Switch NRO
+#
+# Single-pass build (no recursive make) so that a project path with spaces
+# works on Windows, Linux and macOS. Link the Rust runtime (RUSTLIB, built by
+# scripts/build-nro.sh) with the deko3d frontend.
 #---------------------------------------------------------------------------------
+.SUFFIXES:
 
 ifeq ($(strip $(DEVKITPRO)),)
 $(error "Please set DEVKITPRO in your environment. export DEVKITPRO=<path to>/devkitpro")
@@ -12,78 +17,81 @@ include $(DEVKITPRO)/libnx/switch_rules
 TARGET      := fnac3recomp
 BUILD       := build
 SOURCES     := source
-DATA        := data
 INCLUDES    := include
 
 APP_TITLE   := FNAC 3 Recomp
 APP_AUTHOR  := fnac3-recomp
-APP_VERSION := 0.1.0
+APP_VERSION := 0.2.0
 NO_ICON     := 1
 
 ARCH    := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
 
+LD      := $(CXX)
+
 CFLAGS  := -g -Wall -O2 -ffunction-sections $(ARCH) $(DEFINES)
 CFLAGS  += $(INCLUDE) -D__SWITCH__
 
-CXXFLAGS := $(CFLAGS) -fno-rtti -fno-exceptions
+CXXFLAGS := $(CFLAGS) -std=gnu++17 -fno-exceptions -fno-rtti
 ASFLAGS  := -g $(ARCH)
 LDFLAGS  := -specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
-LIBS     := -lnx
+LDFLAGS  += -Wl,--allow-multiple-definition -Wl,-z,notext
 
-LIBDIRS := $(PORTLIBS) $(LIBNX)
+# RUSTLIB is passed by scripts/build-nro.sh: the fnac-runtime static library
+# built for aarch64-unknown-none (Rust, no_std).
+LIBS     := "$(RUSTLIB)" -ldeko3d -lnx -lm
 
-ifneq ($(BUILD),$(notdir $(CURDIR)))
+# Make needs spaces escaped inside a prerequisite list.
+empty :=
+space := $(empty) $(empty)
+RUSTLIB_DEP := $(subst $(space),\$(space),$(RUSTLIB))
 
-export OUTPUT   := $(CURDIR)/$(TARGET)
-export TOPDIR   := $(CURDIR)
-export VPATH    := $(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) $(foreach dir,$(DATA),$(CURDIR)/$(dir))
-export DEPSDIR  := $(CURDIR)/$(BUILD)
+LIBDIRS  := $(PORTLIBS) $(LIBNX)
 
-CFILES      := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
-CPPFILES    := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
-SFILES      := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)))
-BINFILES    := $(foreach dir,$(DATA),$(notdir $(wildcard $(dir)/*.*)))
+INCLUDE  := $(foreach dir,$(INCLUDES),-I"$(CURDIR)/$(dir)") \
+            $(foreach dir,$(LIBDIRS),-I"$(dir)/include")
+LIBPATHS := $(foreach dir,$(LIBDIRS),-L"$(dir)/lib")
 
-ifeq ($(strip $(CPPFILES)),)
-    export LD := $(CC)
-else
-    export LD := $(CXX)
-endif
+NROFLAGS := --nacp="$(CURDIR)/$(TARGET).nacp"
 
-export OFILES_BIN  := $(addsuffix .o,$(BINFILES))
-export OFILES_SRC  := $(CPPFILES:.cpp=.o) $(CFILES:.c=.o) $(SFILES:.s=.o)
-export OFILES      := $(OFILES_BIN) $(OFILES_SRC)
-export HFILES_BIN  := $(addsuffix .h,$(subst .,_,$(BINFILES)))
+CFILES   := $(foreach dir,$(SOURCES),$(wildcard $(dir)/*.c))
+CPPFILES := $(foreach dir,$(SOURCES),$(wildcard $(dir)/*.cpp))
+OFILES   := $(patsubst source/%.cpp,$(BUILD)/%.o,$(CPPFILES)) \
+            $(patsubst source/%.c,$(BUILD)/%.o,$(CFILES))
+# Shaders are embedded as C arrays: Eden starts homebrew with no argv[0],
+# which makes romfsInit fail, so the NRO must not depend on romfs.
+SHADER_H := source/shaders_data.h
 
-export INCLUDE := $(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) \
-                  $(foreach dir,$(LIBDIRS),-I$(dir)/include) \
-                  -I$(CURDIR)/$(BUILD)
+.PHONY: all clean
 
-export LIBPATHS := $(foreach dir,$(LIBDIRS),-L$(dir)/lib)
-
-export NROFLAGS += --nacp=$(CURDIR)/$(TARGET).nacp
-
-.PHONY: $(BUILD) clean all
-
-all: $(BUILD)
+all: $(TARGET).nro
 
 $(BUILD):
-	@[ -d $@ ] || mkdir -p $@
-	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
+	@mkdir -p "$@"
+
+$(BUILD)/%.o: source/%.cpp | $(BUILD)
+	@echo $(notdir $<)
+	@$(CXX) $(CXXFLAGS) $(INCLUDE) -MMD -MP -c "$<" -o "$@"
+
+$(BUILD)/%.o: source/%.c | $(BUILD)
+	@echo $(notdir $<)
+	@$(CC) $(CFLAGS) $(INCLUDE) -MMD -MP -c "$<" -o "$@"
+
+$(SHADER_H): source/sprite_vsh.glsl source/sprite_fsh.glsl ../scripts/gen-shaders.sh
+	@echo {shaders} sprite_vsh + sprite_fsh
+	@sh "../scripts/gen-shaders.sh"
+
+$(BUILD)/main.o: $(SHADER_H)
+
+$(TARGET).elf: $(OFILES) $(RUSTLIB_DEP)
+	@echo linking $(notdir $@)
+	@$(LD) $(LDFLAGS) $(OFILES) $(LIBPATHS) $(LIBS) -o "$@"
+
+$(TARGET).nro: $(TARGET).elf $(TARGET).nacp
+	@elf2nro "$(TARGET).elf" "$@" $(NROFLAGS)
+	@echo built ... $(notdir $@)
+
+-include $(OFILES:.o=.d)
 
 clean:
 	@echo clean ...
-	@rm -fr $(BUILD) $(TARGET).nro $(TARGET).nacp $(TARGET).elf
-
-else
-.PHONY: all
-
-DEPENDS := $(OFILES:.o=.d)
-
-all: $(OUTPUT).nro
-
-$(OUTPUT).nro: $(OUTPUT).elf $(OUTPUT).nacp
-$(OUTPUT).elf: $(OFILES)
-
--include $(DEPENDS)
-endif
+	@rm -fr "$(BUILD)" "$(TARGET).nro" "$(TARGET).nacp" "$(TARGET).elf" "$(TARGET).lst"

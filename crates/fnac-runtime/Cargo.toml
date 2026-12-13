@@ -1,0 +1,12 @@
+[package]
+name = "fnac-runtime"
+version = "0.1.0"
+edition = "2021"
+description = "Game logic runtime for the Five Nights at Candy's 3 Switch port"
+license = "MIT"
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+fusion-core = { path = "../fusion-core", features = ["pack"] }

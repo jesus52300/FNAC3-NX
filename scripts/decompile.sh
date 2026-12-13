@@ -13,5 +13,6 @@ if ! command -v cargo >/dev/null 2>&1; then
     exit 1
 fi
 
-cargo build --release --bin fnac-decompile
-exec cargo run --quiet --release --bin fnac-decompile -- "$@"
+CARGO_BIN=${FNAC_CARGO:-cargo}
+$CARGO_BIN build --release --bin fnac-decompile
+exec $CARGO_BIN run --quiet --release --bin fnac-decompile -- "$@"
