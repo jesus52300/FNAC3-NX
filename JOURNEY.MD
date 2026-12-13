@@ -4,6 +4,24 @@ Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`).
 
+## 2026-12-13 — Milestone 1 verified on real hardware
+
+- The NRO ran on a real Switch (Atmosphere, hbmenu). It loaded
+  `preview.bin` from the SD card and drew frame 2 (`Intro`): black
+  background, dark animatronic face, two white eyes. This matches
+  `work/preview.png`, so the image bank, hot spots, coordinates and blend
+  are correct on hardware.
+- `+` exits cleanly.
+- The NRO searches the folder of the `.nro` first, then four fixed paths,
+  and prints a diagnostic screen (SD mount result, folder listings) when no
+  file is found. `preview.bin` must sit next to the `.nro` or in
+  `sdmc:/switch/fnac3/`.
+- The output is one still frame. Nothing moves, because the event VM is not
+  written yet.
+- `scripts/build-nro.sh` was fixed: it put Windows-style paths into `PATH`,
+  so a clean build could not find `aarch64-none-elf-gcc`. A clean build now
+  works from Git Bash, Linux and macOS.
+
 ## 2026-12-12 — Milestone 1: data, assets, first NRO
 
 ### What the game is
@@ -76,8 +94,9 @@ instance coordinates and colour key all agree.
 ### NRO (first build done)
 
 `nro/` builds `fnac3recomp.nro` with devkitA64 + libnx. It loads
-`sdmc:/switch/fnac3/preview.bin` and shows it letterboxed at 720p. This proves
-the data path and the toolchain; it is **not** the game running.
+`preview.bin` from the SD card (next to the `.nro`, or in the fixed fallback
+paths) and shows it letterboxed at 720p. This proves the data path and the
+toolchain; it is **not** the game running.
 
 ### What is missing (next milestones)
 

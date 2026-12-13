@@ -14,6 +14,8 @@ out/
 game.fnac
 game.json
 report.json
+preview.bin
+*.bin
 assets/
 romfs/
 

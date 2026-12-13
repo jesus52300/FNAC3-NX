@@ -23,11 +23,16 @@ if [ -z "${DEVKITPRO:-}" ] || [ ! -d "$DEVKITPRO/libnx" ]; then
     exit 1
 fi
 
-# make on Windows wants a Windows-style path.
+# make wants a Windows-style path, but PATH wants a shell-style path.
+DEVKITPRO_SH=$DEVKITPRO
 case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*)
         case "$DEVKITPRO" in
             /c/*) DEVKITPRO="C:/${DEVKITPRO#/c/}" ;;
+            [A-Za-z]:/*)
+                drive=$(echo "$DEVKITPRO" | cut -c1 | tr 'A-Z' 'a-z')
+                DEVKITPRO_SH="/$drive/${DEVKITPRO#?:/}"
+                ;;
         esac
         ;;
 esac
@@ -37,11 +42,11 @@ export DEVKITA64="${DEVKITA64:-$DEVKITPRO/devkitA64}"
 
 # 2. Tools.
 MAKE=make
-if [ -x "$DEVKITPRO/msys2/usr/bin/make.exe" ]; then
-    MAKE="$DEVKITPRO/msys2/usr/bin/make.exe"
-    PATH="$DEVKITPRO/msys2/usr/bin:$PATH"
+if [ -x "$DEVKITPRO_SH/msys2/usr/bin/make.exe" ]; then
+    MAKE="$DEVKITPRO_SH/msys2/usr/bin/make.exe"
+    PATH="$DEVKITPRO_SH/msys2/usr/bin:$PATH"
 fi
-PATH="$DEVKITPRO/tools/bin:$DEVKITPRO/devkitA64/bin:$PATH"
+PATH="$DEVKITPRO_SH/tools/bin:$DEVKITPRO_SH/devkitA64/bin:$PATH"
 export PATH
 
 # Windows compilers look for their temporary files in C:\Windows unless these
