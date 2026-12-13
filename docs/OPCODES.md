@@ -60,6 +60,9 @@ Actions:
 | `2/49` | set alterable string |
 | `2/61` | move to layer |
 | `7/80`, `7/81`, `7/82` | set / add / subtract counter |
+| `33/80` | Text Blitter: set text |
+| `33/129` | Text Blitter: append text |
+| `7/24` | counter: clear timer (recorded, no state change) |
 
 Expressions: constants, strings, global value, frame width/height/number,
  timer value, object count, object X/Y/left/right/top/bottom/width/height,
@@ -72,10 +75,18 @@ decompiler turns them into `Frame::groups` and tags each event with its group
 path. Group header flag bit 0 means "deactivated at start". The runtime keeps
 one active flag per group and skips events inside a deactivated group.
 
-Still missing and reported at run time: animation conditions `2/-2`, `2/-3`,
-backdrop overlap, extension objects (33-36),
- sound actions, group activation, object creation, alpha/effect/scale actions,
- and the timer conditions `-4/-1`, `-4/-8`, `-4/-7`.
+Object type 7 (counter) draws its digits from the counter block: display type
+1 (numbers), digits `0..9`, `-`, `+`, `.`, `e`, and the zero-pad flag. Object
+type 33 (Text Blitter) draws its glyphs from the object's own glyph sheet,
+using `char_width`, `char_height`, the character map, the sheet offsets and the
+spacing fields.
+
+Still missing and reported at run time: backdrop overlap `2/-23`, compare
+alterable string `2/-36`, the animation direction mask `2/-8`, shader effects
+`2/63` and `2/64`, movement and speed actions, the rest of the Text Blitter
+actions (`33/3`, `33/66`, `33/1` and others), counter actions `7/26`, `7/27`,
+`7/60`, `7/64`, sound actions, the `Layer` extension, the `kcini` save file
+persistence and the Box2D/Platform extensions.
 
 `type/num` is the pair Fusion stores for each condition and action. The
 counts order the work; the table above lists what the runtime already runs.

@@ -42,6 +42,15 @@ and risk. A high impact with a low effort goes first.
 
 ## First change: counters and Text Blitter
 
+**State: in progress.** Counter digits (object type 7) and Text Blitter
+(object type 33) now draw. The runtime runs the text actions `33/80` (set
+text, 615 uses) and `33/129` (append). The other used `33/*` actions still do
+nothing: `33/3` (500), `33/66` (391), `33/1` (42), `33/27` (27), `33/49`
+(27), `33/132` (24), `33/26` (19), `33/130`/`131` (12 each). Their meanings are
+not in the Anaconda tables this project uses, so they are left unimplemented
+until a source documents them. Counter actions `7/26`, `7/27`, `7/60` and
+`7/64` are also open.
+
 1. Render counter digits for object type 7. Read the counter block from the
    object definition: font, size, colour, alignment and zero padding.
 2. Read the Text Blitter object data: font, character set, spacing, alignment,
@@ -55,6 +64,10 @@ and risk. A high impact with a low effort goes first.
 
 **Done when:** the Menu shows its real labels, version and credits; the night
 HUD shows real counter values; no text is drawn from a guessed font.
+
+**Checked so far:** host build passes; the Menu (frame 4) runs 300 ticks with
+0 missing conditions and only `2/64` missing. The text itself is not yet
+compared against the real game on hardware.
 
 ## Second change: audio
 

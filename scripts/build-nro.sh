@@ -92,8 +92,11 @@ fi
 cd "$ROOT"
 # The NRO links with -fPIE; a static Rust relocation model keeps the compiler
 # from emitting dynamic relocations into .text.
+# fnac-runtime is not a member of the PC workspace (it is no_std), so build it
+# by manifest. CARGO_TARGET_DIR keeps the output in the repo target folder.
 RUSTFLAGS="-C relocation-model=static -C target-cpu=cortex-a57" \
-$CARGO_BIN build --release -p fnac-runtime \
+CARGO_TARGET_DIR="$ROOT/target" \
+$CARGO_BIN build --release --manifest-path "$ROOT/crates/fnac-runtime/Cargo.toml" \
     --target aarch64-unknown-none \
     -Z build-std=core,alloc \
     -Z build-std-features=compiler-builtins-mem

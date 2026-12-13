@@ -4,6 +4,32 @@ Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`).
 
+## 2026-12-13 — Milestone 8 status and a fixed PC build
+
+- Counter digits and Text Blitter came in with commit `d23f0aa`. They are
+  real: the counter block is parsed and drawn from its own digit images, and
+  the Text Blitter glyph sheet is parsed and drawn as sub-textured quads. The
+  runtime runs `33/80` (set text, 615 uses) and `33/129` (append).
+- The milestone is **partial**, not done. The other used Text Blitter actions
+  do nothing yet: `33/3` (500 uses), `33/66` (391), `33/1` (42), `33/27` (27),
+  `33/49` (27), `33/132` (24), `33/26` (19), `33/130` and `33/131` (12 each),
+  `33/31`, `33/24`, `33/111`, `33/33`, `33/65`. Counter actions `7/26`,
+  `7/27`, `7/60` and `7/64` are also open. Their meanings are not in the
+  Anaconda ACE tables this project trusts, so they stay unimplemented instead
+  of guessed. The Menu uses no text action other than `33/80`, so it runs with
+  0 missing conditions and only `2/64` missing.
+- **PC build was broken.** `cargo build --release` failed with `E0152
+  duplicate lang item panic_impl`: `fnac-runtime` is `no_std` with its own
+  panic handler, but it was a member of the PC workspace, so the host build
+  linked it against `std`. It is now excluded from the workspace and built on
+  its own manifest; `scripts/build-nro.sh` builds it that way with
+  `CARGO_TARGET_DIR` pointed at the repo `target` folder. The Switch build of
+  the crate still links.
+- README, PLAN.md and docs/OPCODES.md now show milestone 8 as partial and list
+  the open text and counter actions. The completion count stays 7 of 14.
+- Checks: `cargo build --release` passes; Menu (frame 4) 300 ticks: 0 missing
+  conditions, missing expression `-1/1`, `-1/10`, action `2/64`.
+
 ## 2026-12-13 — Pack 9 data check, completion report and plan
 
 - Eden first showed `game.fnac rejected (code 2)` for the pack 9 build. Code 2

@@ -5,8 +5,17 @@ edition = "2021"
 description = "Game logic runtime for the Five Nights at Candy's 3 Switch port"
 license = "MIT"
 
+# This crate is not a member of the PC workspace: it is no_std and has its own
+# panic handler and allocator. scripts/build-nro.sh builds it for the Switch.
+[workspace]
+
 [lib]
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 fusion-core = { path = "../fusion-core", features = ["pack"] }
+
+[profile.release]
+opt-level = 2
+panic = "abort"
+lto = "thin"

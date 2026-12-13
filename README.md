@@ -26,16 +26,17 @@ The runtime side is a working recompilation core, not a finished game.
 | Objects, frames, instances, events | **Works.** 859 objects, 88 frames, 33,190 instances, 17,320 conditions and 20,953 actions. |
 | Images and sounds | **Works.** 3,270 images and 138 sounds are extracted. |
 | Image pack for the Switch | **Works.** BC1/BC3 `assets.fnac`, 646 MB for this game. |
-| Event VM | **Core works:** values, flags, groups, timers, object picking, collisions, animation, mouse and object creation. Missing opcodes are reported, never guessed. |
+| Event VM | **Core works:** values, flags, groups, timers, object picking, collisions, animation, mouse, object creation, counter digits and Text Blitter text. Missing opcodes are reported, never guessed. |
 | deko3d renderer | **Works in Eden:** textures, sprite batching, layers, ink add/subtract, virtual mouse. The current runtime is not yet tested on hardware. |
-| Menu | **Partial.** Frame 4 loads, page creation and alpha run. Text Blitter and the final layer effects are still missing. |
+| Menu | **Partial.** Frame 4 loads, page creation, alpha and Text Blitter text run. Most other Text Blitter actions and the final layer effects are still missing. |
 | Audio | **Not yet.** Sound actions are recorded but silent. |
 | Full game | **No.** The main blockers are Text Blitter, audio, movement/physics and `kcini` file persistence. |
 
 ## Completion report
 
-**7 of 14 milestones complete (50%).** The first half is the data pipeline and
-the event engine. The second half is the game systems built on top of it.
+**7 of 14 milestones complete (50%), and milestone 8 is in progress.** The
+first half is the data pipeline and the event engine. The second half is the
+game systems built on top of it.
 
 ```text
 █████████████████████░░░░░░░░░░░░░░░░░░░░░  50%   (7 of 14 milestones)
@@ -50,7 +51,7 @@ the event engine. The second half is the game systems built on top of it.
 | 5 | Event VM core: values, flags, groups, timers, picking, creation, mouse | ✅ done |
 | 6 | deko3d NRO in Eden, data error screen | ✅ done |
 | 7 | Full data audit and truthful gap report | ✅ done |
-| 8 | Counter digits and Text Blitter | 🔲 not started |
+| 8 | Counter digits and Text Blitter | 🟨 partial: counter digits and text draw; 2 of the used `33/*` text actions run |
 | 9 | Audio: OGG decode, mixer and sound actions | 🔲 not started |
 | 10 | Movement, Layer, Platform and Box2D objects | 🔲 not started |
 | 11 | `kcini` save file persistence | 🟨 memory only |

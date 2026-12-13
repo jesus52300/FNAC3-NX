@@ -3,8 +3,11 @@ members = [
     "crates/fusion-core",
     "crates/fusion-format",
     "crates/fnac-decompile",
-    "crates/fnac-runtime",
 ]
+# fnac-runtime is no_std and defines its own panic handler and allocator, so it
+# cannot be built for the PC with std. scripts/build-nro.sh builds it alone for
+# aarch64-unknown-none.
+exclude = ["crates/fnac-runtime"]
 resolver = "2"
 
 [profile.release]
