@@ -27,6 +27,7 @@ Options:
   --preview <n>     Compose frame n into preview.bin and preview.png
   --run <ticks>     Run the event engine for n ticks and print a report
   --start-frame <n> Frame to start the run on (default: 0)
+  --click <x>,<y>   Headless test: put the mouse there and click at tick 5
   --ir-only         Do not write images or sounds
   -h, --help        Show this help"
     );
@@ -41,6 +42,8 @@ fn main() -> ExitCode {
     let mut out_dir: Option<PathBuf> = None;
     let mut run_ticks: Option<u64> = None;
     let mut start_frame: usize = 0;
+    // Headless input: place the virtual mouse at (x, y) and click once.
+    let mut click: Option<(f32, f32)> = None;
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -75,6 +78,16 @@ fn main() -> ExitCode {
                     .next()
                     .and_then(|v| v.parse::<usize>().ok())
                     .unwrap_or_else(|| usage());
+            }
+            "--click" => {
+                let v = args.next().unwrap_or_else(|| usage());
+                let mut parts = v.split(',');
+                let x = parts.next().and_then(|s| s.trim().parse::<f32>().ok());
+                let y = parts.next().and_then(|s| s.trim().parse::<f32>().ok());
+                match (x, y) {
+                    (Some(x), Some(y)) => click = Some((x, y)),
+                    _ => usage(),
+                }
             }
             "--ir-only" => {
                 opts.want_images = false;
@@ -170,9 +183,21 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
         rt.enter_frame(start_frame);
+        if let Some((x, y)) = click {
+            rt.mouse_x = x;
+            rt.mouse_y = y;
+        }
         let name = game.frames[start_frame].name.clone();
         let mut done = 0u64;
         while done < ticks && !rt.quit {
+            // Press on tick 5, release on tick 6, so hover events run first.
+            if click.is_some() && done == 5 {
+                rt.mouse_left_pressed = true;
+                rt.mouse_left = true;
+            }
+            if click.is_some() && done == 6 {
+                rt.mouse_left = false;
+            }
             rt.tick();
             done += 1;
             if let Some(next) = rt.frame_jump.take() {

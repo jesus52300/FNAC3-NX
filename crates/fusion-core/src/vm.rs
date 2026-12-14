@@ -333,7 +333,9 @@ impl<'a> Runtime<'a> {
                     .and_then(|d| d.text_blitter.as_ref())
                     .map(|t| t.text.clone())
                     .unwrap_or_default(),
-                alpha: 255,
+                // Fusion's alpha coefficient: 0 is opaque, 255 fully
+                // transparent. The game fades objects by walking this value.
+                alpha: 0,
                 anim_stopped: false,
                 force_frame: false,
                 anim_finished: false,
@@ -396,7 +398,7 @@ impl<'a> Runtime<'a> {
 
     /// Layer the frame editor put an object on, even when it is not created
     /// at start. Runtime creations stay on that layer unless a parent says
-    /// otherwise. Lower layer numbers draw in front.
+    /// otherwise. Higher layer numbers draw in front.
     pub fn default_layer(&self, object_info: u16) -> Option<i16> {
         self.default_layers
             .iter()
@@ -528,7 +530,8 @@ impl<'a> Runtime<'a> {
                 .as_ref()
                 .map(|t| t.text.clone())
                 .unwrap_or_default(),
-            alpha: 255,
+            // Fusion alpha: 0 opaque, 255 transparent.
+            alpha: 0,
             anim_stopped: false,
             force_frame: false,
             anim_finished: false,
@@ -551,12 +554,13 @@ impl<'a> Runtime<'a> {
         Some(handle)
     }
 
-    /// Visible sprites in draw order. In Fusion the first created instance of
-    /// a layer sits at the back, background objects always draw before the
-    /// actives of their layer, and BringToFront raises `z` so the sprite is
-    /// drawn later. This is the order Anaconda's player uses (Layer.draw
-    /// draws `backInstances` then `instances` in list order) and the order the
-    /// original menu image shows (title over its background).
+    /// Visible sprites in draw order. Fusion draws layer 1 first and the
+    /// highest layer last (the Layers toolbar says the foremost layer is
+    /// above the others). Inside a layer the first created instance sits at
+    /// the back, background objects draw before the actives, and BringToFront
+    /// raises `z` so the sprite is drawn later. This is the order Anaconda's
+    /// player uses (Layer.draw draws `backInstances` then `instances` in list
+    /// order). The frame editor's `layer 0` is Fusion's "Layer 1".
     pub fn collect_sprites(&self, out: &mut [Sprite]) -> usize {
         let mut order: Vec<usize> = (0..self.instances.len()).collect();
         order.sort_by_key(|&i| {
@@ -565,8 +569,9 @@ impl<'a> Runtime<'a> {
                 .object_def(inst.object_info)
                 .map(|d| d.object_type <= 1)
                 .unwrap_or(false);
-            // Fusion layer 1 is the front layer, so higher numbers draw first.
-            (-inst.layer, !backdrop, inst.z, i)
+            // Layer 0 is Fusion's "Layer 1" (back); higher numbers are in
+            // front, so they draw later.
+            (inst.layer, !backdrop, inst.z, i)
         });
         let mut n = 0;
         for i in order {
@@ -583,7 +588,8 @@ impl<'a> Runtime<'a> {
             // Ink effect from the object header. Fusion's numbers (Anaconda
             // INK_EFFECTS): 1 semi-transparent, 9 add, 11 subtract.
             // The semi-transparent parameter runs 0 (opaque) to 128 (invisible).
-            let mut alpha = inst.alpha.clamp(0, 255);
+            // Draw opacity is the inverse of Fusion's alpha coefficient.
+            let mut alpha = 255 - inst.alpha.clamp(0, 255);
             let mut mode = 0u32;
             if def.ink_effect == 1 {
                 let v = def.ink_blend.min(128) as i32;

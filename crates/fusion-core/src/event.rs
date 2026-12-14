@@ -428,7 +428,7 @@ impl<'a> Runtime<'a> {
             }
             // Mouse conditions: the Switch frontend supplies a virtual cursor.
             (-6, -4) => {
-                let Some(info) = self.param_object(&cond.params, 0) else {
+                let Some(info) = self.mouse_object(&cond.params) else {
                     return Ok(false);
                 };
                 match self.hovered(info) {
@@ -440,10 +440,23 @@ impl<'a> Runtime<'a> {
                 }
             }
             (-6, -7) => {
-                let Some(info) = self.param_object(&cond.params, 0) else {
+                let Some(info) = self.mouse_object(&cond.params) else {
                     return Ok(false);
                 };
-                if !self.mouse_left_pressed {
+                // The click parameter holds the button (0 left, 1 right) and
+                // a double-click flag, before the object. Only that button
+                // fires the event. Double clicks are not tracked yet, so a
+                // double-click event stays false instead of firing on a
+                // single click.
+                let (button, double) = self.mouse_button(&cond.params);
+                let pressed = if double {
+                    false
+                } else if button == 1 {
+                    self.mouse_right_pressed
+                } else {
+                    self.mouse_left_pressed
+                };
+                if !pressed {
                     false
                 } else {
                     match self.hovered(info) {
@@ -456,7 +469,7 @@ impl<'a> Runtime<'a> {
                 }
             }
             (-6, -5) => {
-                let Some(info) = self.param_object(&cond.params, 0) else {
+                let Some(info) = self.mouse_object(&cond.params) else {
                     return Ok(false);
                 };
                 if !self.mouse_right_pressed {
@@ -596,9 +609,12 @@ impl<'a> Runtime<'a> {
                 let Ok(value) = self.eval_param_number(&action.params, 0, scope) else {
                     return;
                 };
+                // Fusion keeps the raw value: fades step past 0 and 255 and
+                // the game tests for those out-of-range values. Only drawing
+                // clamps it.
                 for h in targets {
                     if let Some(i) = self.instance_mut(h) {
-                        i.alpha = value.clamp(0.0, 255.0) as i32;
+                        i.alpha = value as i32;
                     }
                 }
             }
@@ -1215,6 +1231,28 @@ impl<'a> Runtime<'a> {
             }
         }
         None
+    }
+
+    /// Object of a mouse condition. "Mouse over" stores one parameter
+    /// (code 1); "click on object" stores the button first (code 32) and the
+    /// object second, so reading parameter 0 returned the button word and the
+    /// condition never matched.
+    fn mouse_object(&self, params: &[Param]) -> Option<u16> {
+        params
+            .iter()
+            .find(|p| p.code == 1)
+            .or_else(|| params.first())
+            .and_then(|p| p.ints.get(1))
+            .map(|v| *v as u16)
+    }
+
+    /// Button and double-click flag of a "click on object" condition.
+    /// The parameter is Click(button, isDouble): 0 left, 1 right.
+    fn mouse_button(&self, params: &[Param]) -> (i32, bool) {
+        let click = params.iter().find(|p| p.code == 32);
+        let button = click.and_then(|p| p.ints.first()).copied().unwrap_or(0);
+        let double = click.and_then(|p| p.ints.get(1)).copied().unwrap_or(0) != 0;
+        (button, double)
     }
 
     /// Object handle of a condition's object parameter.

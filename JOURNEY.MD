@@ -4,6 +4,82 @@ Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`).
 
+## 2026-12-14 — Expressions keep their operators; the Menu click now leaves the frame
+
+- **Bug:** the expression reader in `parse.rs` ended every expression item 4
+  bytes too far (`pos - 2 + size` instead of `start + size`; Anaconda seeks to
+  `currentPosition + size`). So a token like `AlphaCoef("Black") + 5` lost its
+  `+ 5`, and the item after it was mis-read. The game uses these sums to fade
+  objects, so fades never ran.
+- The same fix restores the object handle on every object expression: a
+  10-byte item is object + number + size + handle + list, and the old end
+  offset had hidden the handle.
+- `AlphaCoef` is expression 27 (Anaconda `extensionDict`), and the operator
+  token is `object_type 0` with the number 2/4/6/8/10/12 for
+  `+ - * / mod ^`. Comparison codes are from Anaconda too: 2 = `<=`,
+  3 = `<`, 4 = `>=`, 5 = `>` (the old tools dumped 2 as `<`).
+- The `Menu` events read now as they should: `New Game` (E061) sets the Black
+  object's value 0 to 1, then the fade `alpha - 2` runs until `alpha <= 0`
+  (E015), and the frame jumps. The headless click test jumps at tick 24 with a
+  click on tick 5, and the target is frame 59 `riddle` — the game's own data
+  sends `New Game` there, and `riddle` is the riddle screen that unlocks
+  `Candy's Adventure`. Nothing in this repo guesses that; it is the events.
+- Fusion's alpha coefficient runs 0 (opaque) to 255 (fully transparent), the
+  opposite of a draw opacity. `Instance.alpha` now starts at 0 and the sprite
+  builder emits `255 - alpha`, so fades are visible and signed values past 0
+  or 255 only clamp at draw time. The `2/65` action no longer clamps, because
+  the events test for `alpha <= 0` after it steps past zero.
+- `PACK_VERSION` is now 11: regenerate `game.fnac` with this build.
+- New tool `tools/dump_events.py` prints one frame's conditions and actions
+  with every parameter, expression and comparison decoded.
+- NRO rebuilt (553,016 bytes) and copied to `dist/sd/switch/fnac3/` together
+  with the new pack-11 `game.fnac`. Not yet seen on hardware: the fade, the
+  alpha order and the riddle screen still need a real check.
+
+## 2026-12-13 — Mouse clicks on menu buttons now reach the events
+
+- A "click on object" condition (`-6/-7`, and the right-click `-6/-5`) sends
+  two parameters: the mouse button (code 32) and then the object list (code
+  1). The engine read the object from parameter 0, got 0, and every click
+  matched nothing. This is why the Menu reacted to hovering but not to
+  clicking. `mouse_object` now finds the code 1 parameter, and the button
+  word picks left or right, so a left click cannot fire a right-click event.
+- New headless test option: `--click <x>,<y>` moves the virtual mouse there
+  before the run and presses the left button on tick 5 (after the hover
+  events have run). Example:
+  `fnac-decompile "...exe" --run 900 --start-frame 4 --click 150,470`.
+- The click parameter is Click(button, isDouble). `mouse_button` now reads
+  the button from the first word and treats a double-click event as false
+  until double clicks are tracked, so a single left click cannot fire a
+  double-click event (E120, on a Settings button).
+- Result: the click on `New Game` now runs E061 and sets global value 4 to 1.
+  The frame still does not change within 900 ticks.
+- Open: after E061 the Menu program only sets global 4 and the Black object's
+  value 0 to 1. The only events that react to that value (E015-E019) wait for
+  the Black object's alpha to reach 0 and then jump to test frames (riddle,
+  OLD m1, night, 6AM). Nothing else in the 128 Menu events jumps, so the real
+  New Game exit is still missing. Check the alpha expression (2/27), action
+  2/65, and the two missing system expressions `-1/1` and `-1/10` next.
+- NRO rebuilt with this fix, copied to `dist/sd/switch/fnac3/`.
+
+## 2026-12-13 — Fixed inverted layer order (Menu shows its buttons)
+
+- The sprite sorter drew the *front* layers first, so the bottom layer ended
+  up on top. Fusion's Layers toolbar says the foremost layer is above the
+  others, and the tutorial that puts a debug layer on "Layer 2" over the
+  play area on "Layer 1" confirms it: higher layer numbers draw later.
+- Frame 4 (`Menu`) has the puppet background and the title on layer 0
+  ("Layer 1") and the `New Game` button on layer 1 ("Layer 2"). With the old
+  order the background was drawn last and the button stayed behind the puppet
+  art, so the menu looked like a staring puppet with no button.
+- `collect_sprites` now sorts by `(layer, !backdrop, z, index)`; the headless
+  run at 240 ticks lists the background, puppet and title first, then
+  `New Game` (image 536 at 32,448), then the layer 2 overlays and the layer 3
+  counters.
+- The static `--preview` compositor already used this order. Only the NRO
+  changed, so `game.fnac` and the other packs stay valid. New NRO: 553,016
+  bytes. Not yet viewed on hardware.
+
 ## 2026-12-13 — Milestone 9 step 1: sound bank and real sample state
 
 - New `sounds.fnac` (19,971,922 bytes) holds the game's own Ogg Vorbis bytes,

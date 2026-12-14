@@ -1432,6 +1432,7 @@ impl GameBuilder {
             if r.pos() + 4 > end {
                 break;
             }
+            let start = r.pos();
             let object_type = r.i16()?;
             let num = r.i16()?;
             if object_type == 0 && num == 0 {
@@ -1457,7 +1458,8 @@ impl GameBuilder {
             if size < 6 {
                 break;
             }
-            let item_end = r.pos().saturating_sub(2).saturating_add(size).min(end);
+            // The size covers the whole item, including its six header bytes.
+            let item_end = start.saturating_add(size).min(end);
             let mut expr = Expr { object_type, num, ..Default::default() };
             let body_end = item_end.min(r.at().len());
             if object_type == -1 {
@@ -1482,12 +1484,14 @@ impl GameBuilder {
                     }
                     _ => {}
                 }
-            } else if r.pos() + 6 <= body_end {
+            } else if r.pos() + 2 <= body_end {
                 let info = r.u16()?;
                 expr.handle = Some(info as i16);
-                let _list = r.i16()?;
-                if num == 16 || num == 19 {
-                    let _ = r.i16();
+                if r.pos() + 2 <= body_end {
+                    let _list = r.i16()?;
+                    if (num == 16 || num == 19) && r.pos() + 2 <= body_end {
+                        let _ = r.i16();
+                    }
                 }
             }
             let pay_start = r.at().len().saturating_sub(r.remaining());
