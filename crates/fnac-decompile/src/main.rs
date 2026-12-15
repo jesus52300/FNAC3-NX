@@ -214,6 +214,16 @@ fn main() -> ExitCode {
         let n = rt.collect_sprites(&mut sprites);
         println!("sprites:   {}", n);
         println!("sounds:    {} playing ({} plays requested)", rt.channels.len(), rt.sound_plays.len());
+        if std::env::var_os("FNAC_DEBUG_TIMERS").is_some() {
+            println!("timers:    {:?}", rt.timers);
+            println!("groups:    {:?}", rt.group_active);
+            for inst in &rt.instances {
+                if inst.object_info == 616 || inst.object_info == 732 || inst.object_info == 734 {
+                    println!("  inst {} info {} text {:?} values {:?} strings {:?}",
+                             inst.handle, inst.object_info, inst.text, inst.values, inst.strings);
+                }
+            }
+        }
         if std::env::var_os("FNAC_DEBUG_SOUNDS").is_some() {
             for (h, name) in rt.sound_plays.iter().take(16) {
                 let known = game.sounds.iter().any(|s| s.handle == *h || s.name == *name);
@@ -260,8 +270,9 @@ fn main() -> ExitCode {
                     .map(|o| o.name.as_str())
                     .unwrap_or("?");
                 println!(
-                    "VIS {} {} img {} layer {} at ({},{}) {}x{}",
-                    inst.handle, name, inst.image, inst.layer, inst.x, inst.y, inst.width, inst.height
+                    "VIS {} {} img {} layer {} at ({},{}) {}x{} text {:?}",
+                    inst.handle, name, inst.image, inst.layer, inst.x, inst.y, inst.width,
+                    inst.height, inst.text
                 );
             }
         }

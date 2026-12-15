@@ -553,7 +553,7 @@ impl<'a> Runtime<'a> {
                 compare(value, b, op)
             }
             (-4, -6) => {
-                let name = self.param_text(&cond.params, 0).unwrap_or_default();
+                let name = self.param_text_eval(&cond.params, 0, scope).unwrap_or_default();
                 self.timer_due(&name)
             }
             // Timer object: the timer counts milliseconds from frame start.
@@ -702,7 +702,7 @@ impl<'a> Runtime<'a> {
             // Text Blitter: 80 sets the string, 129 appends to it. The text is
             // stored per instance and drawn from the object's glyph sheet.
             (33, 80) | (33, 129) => {
-                let value = self.param_text(&action.params, 0).unwrap_or_default();
+                let value = self.param_text_eval(&action.params, 0, scope).unwrap_or_default();
                 for h in targets {
                     if let Some(i) = self.instance_mut(h) {
                         if action.num == 129 {
@@ -1025,7 +1025,16 @@ impl<'a> Runtime<'a> {
                 let delay = self
                     .params_number(&action.params)
                     .unwrap_or(0.0);
-                let name = self.params_text(&action.params).unwrap_or_default();
+                // The timer name is a string expression: the game builds names
+                // like "DS" + Str$(alterable value), so the riddle frame asks
+                // for the timer the start event started.
+                let name = action
+                    .params
+                    .iter()
+                    .rev()
+                    .find(|p| p.code == 45 || p.expr.is_some())
+                    .and_then(|p| self.eval_param_string(p, scope))
+                    .unwrap_or_default();
                 self.add_timer(name, delay);
             }
             (-1, 0) => {}
@@ -1405,6 +1414,116 @@ impl<'a> Runtime<'a> {
                 .clone()
                 .or_else(|| p.expr.as_ref().and_then(|e| e.items.first().and_then(|i| i.text.clone())))
         })
+    }
+
+    fn note_missing_expression(&mut self, key: OpKey) {
+        if !self.missing_expressions.contains(&key) {
+            self.missing_expressions.push(key);
+        }
+    }
+
+    /// Number to text the way Fusion's Str$ does: whole numbers have no
+    /// decimal part.
+    fn str_number(v: f64) -> String {
+        if v.is_finite() && v == v.trunc() && v.abs() < 1e15 {
+            alloc::format!("{}", v as i64)
+        } else {
+            alloc::format!("{}", v)
+        }
+    }
+
+    /// Read a string parameter (code 45) as a full Fusion string expression.
+    /// The items are joined with `+`: literal text (-1/3), `NewLine$` (-1/47),
+    /// `Str$` (-1/4) around a number, parentheses (-1/-3 and -1/-2), an
+    /// alterable string (2/19) and the text of a Text Blitter (33/19). The
+    /// game builds both its on-screen text and its timer names this way, for
+    /// example `"DS" + Str$(alterable value)`.
+    fn eval_param_string(&mut self, p: &Param, scope: &Scope) -> Option<String> {
+        if let Some(t) = &p.text {
+            return Some(t.clone());
+        }
+        let expr = p.expr.as_ref()?;
+        let mut out = String::new();
+        let mut pos = 0usize;
+        self.eval_string_items(&expr.items, &mut pos, scope, &mut out, false);
+        Some(out)
+    }
+
+    fn param_text_eval(&mut self, params: &[Param], index: usize, scope: &Scope) -> Option<String> {
+        let p = params.get(index)?;
+        self.eval_param_string(p, scope)
+    }
+
+    fn eval_string_items(
+        &mut self,
+        items: &[Expr],
+        pos: &mut usize,
+        scope: &Scope,
+        out: &mut String,
+        stop_at_close: bool,
+    ) {
+        while let Some(item) = items.get(*pos).cloned() {
+            let key = OpKey { object_type: item.object_type, num: item.num };
+            match (item.object_type, item.num) {
+                (0, 2) => {
+                    *pos += 1;
+                }
+                (-1, -3) => {
+                    *pos += 1;
+                    self.eval_string_items(items, pos, scope, out, true);
+                }
+                (-1, -2) => {
+                    *pos += 1;
+                    if stop_at_close {
+                        return;
+                    }
+                }
+                (-1, 3) => {
+                    *pos += 1;
+                    out.push_str(item.text.as_deref().unwrap_or(""));
+                }
+                (-1, 47) => {
+                    *pos += 1;
+                    out.push('\n');
+                }
+                (-1, 4) => {
+                    *pos += 1;
+                    match self.eval_expr(items, pos, scope, 0) {
+                        Ok(v) => out.push_str(&Self::str_number(v)),
+                        Err(k) => {
+                            self.note_missing_expression(k);
+                        }
+                    }
+                    Self::skip_close(items, pos);
+                }
+                (33, 19) => {
+                    *pos += 1;
+                    let handle = item.handle.unwrap_or(0) as u16;
+                    if let Some(inst) = self.instance(handle) {
+                        out.push_str(&inst.text);
+                    }
+                }
+                (2, 19) => {
+                    *pos += 1;
+                    let h = item.handle.unwrap_or(item.object_type as i16) as u16;
+                    let target = match scope.picked(h) {
+                        Some(list) => list.first().copied(),
+                        None => self.instances_of(h).first().copied(),
+                    };
+                    let index = item.index.unwrap_or(0) as usize;
+                    if let Some(t) = target
+                        .and_then(|t| self.instance(t))
+                        .and_then(|i| i.strings.get(index))
+                    {
+                        out.push_str(t);
+                    }
+                }
+                _ => {
+                    *pos += 1;
+                    self.note_missing_expression(key);
+                }
+            }
+        }
     }
 
     fn params_number(&self, params: &[Param]) -> Option<f64> {

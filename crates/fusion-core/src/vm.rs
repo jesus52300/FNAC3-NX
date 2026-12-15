@@ -61,6 +61,10 @@ pub struct ObjectInstance {
     /// Loops left for a finite direction (`repeat` > 0). Unused when the
     /// direction repeats forever (`repeat` == 0).
     pub loops_left: i16,
+    /// Animation speed accumulator, 0..=100. Every tick the direction's
+    /// `max_speed` is added and one animation frame is taken for each full 100.
+    /// This is Anaconda's `Active::counter` (`Chowdren/base/objects/active.cpp`).
+    pub anim_counter: i32,
     /// Draw order inside a layer (BringToFront / BringToBack).
     pub z: i32,
     /// Scale from actions 2/85-2/87 (1.0 = original size).
@@ -370,6 +374,13 @@ impl<'a> Runtime<'a> {
                     .and_then(|a| a.directions.first())
                     .map(|d| d.repeat)
                     .unwrap_or(0),
+                // Same seed as a runtime-created object: the start speed, so an
+                // animation at speed 100 moves on the first tick.
+                anim_counter: def
+                    .and_then(|d| d.animations.first())
+                    .and_then(|a| a.directions.first())
+                    .map(|d| d.max_speed.max(0) as i32)
+                    .unwrap_or(0),
                 z: 0,
                 scale_x: 1.0,
                 scale_y: 1.0,
@@ -566,6 +577,14 @@ impl<'a> Runtime<'a> {
                 .first()
                 .and_then(|a| a.directions.first())
                 .map(|d| d.repeat)
+                .unwrap_or(0),
+            // Anaconda seeds the counter with the start speed on creation, so
+            // speed 100 advances on the very first tick.
+            anim_counter: def
+                .animations
+                .first()
+                .and_then(|a| a.directions.first())
+                .map(|d| d.max_speed.max(0) as i32)
                 .unwrap_or(0),
             z: 0,
             scale_x: 1.0,
@@ -812,35 +831,37 @@ impl<'a> Runtime<'a> {
                 continue;
             }
             let count = dir.frames.len() as u16;
-            if count == 0 || dir.min_speed <= 0 {
-                continue;
-            }
-            // Fusion speed is in hundredths of a second per frame.
-            let period = (dir.min_speed as u32 * self.game.meta.frame_rate.max(1) as u32) / 100;
-            if period == 0 {
-                continue;
-            }
-            if self.ticks % period as u64 != 0 {
+            // Fusion's animation speed is a share of the game loop: 100 takes
+            // one animation frame every loop, 50 every second loop. Anaconda's
+            // Active::update adds the speed to a counter and takes a frame for
+            // each full 100 (`while (counter > 100)`).
+            let speed = dir.max_speed.max(0) as i32;
+            if count == 0 || speed <= 0 {
                 continue;
             }
             let back_to = (dir.back_to.max(0) as u16).min(count - 1);
-            if inst.frame + 1 < count {
-                inst.frame += 1;
-            } else if dir.repeat == 0 {
-                // repeat 0 loops forever and wraps to the back-to frame.
-                inst.frame = back_to;
-            } else {
-                if inst.loops_left > 0 {
-                    inst.loops_left -= 1;
-                }
-                if inst.loops_left > 0 {
+            inst.anim_counter += speed;
+            while inst.anim_counter > 100 {
+                inst.anim_counter -= 100;
+                if inst.frame + 1 < count {
+                    inst.frame += 1;
+                } else if dir.repeat <= 0 {
+                    // repeat 0 loops forever and wraps to the back-to frame.
                     inst.frame = back_to;
                 } else {
-                    // Finite animation ended: report once and hold the last
-                    // frame. It is not a stopped animation (2/15 vs 2/16).
-                    inst.anim_done = true;
-                    inst.anim_finished = true;
-                    inst.finished_anim = inst.animation;
+                    if inst.loops_left > 0 {
+                        inst.loops_left -= 1;
+                    }
+                    if inst.loops_left > 0 {
+                        inst.frame = back_to;
+                    } else {
+                        // Finite animation ended: report once and hold the last
+                        // frame. It is not a stopped animation (2/15 vs 2/16).
+                        inst.anim_done = true;
+                        inst.anim_finished = true;
+                        inst.finished_anim = inst.animation;
+                        break;
+                    }
                 }
             }
         }

@@ -4,6 +4,37 @@ Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`).
 
+## 2026-12-15 — Sound: three mixer faults fixed; frame changes now log
+
+Hardware report on `FNAC3 1215b`: the Menu shows, but the music crackles, and
+`New Game` gives a black screen with heavy sound breakup. Three faults in
+`nro/source/audio.cpp` explain the sound:
+
+- The mixer took the play position from the event timer for every 1024-frame
+  block. The timer moves 16.7 ms per tick, the speakers 21.3 ms per block, so
+  every block jumped the read point backwards. The mixer now keeps its own
+  read point per sound (`g_cursor`, in sample frames) and only takes the
+  runtime value on a new play, a seek or a loop (a jump over 150 ms).
+- `audoutWaitPlayFinish` can return several finished buffers at once, and the
+  mixer put only the first one back. Each lost buffer never came back, so the
+  queue ran dry. All returned buffers now go back.
+- Decoding ran on the mixer thread. A large Ogg took longer than one buffer
+  and the output gap was heard. `prepare_sample` now decodes on the main thread
+  in `audio_update`; the mixer only copies from the cache and never decodes.
+  The cache slot is marked unused while it decodes, so no half entry is read.
+
+Also: 6 output buffers instead of 4, and the mixer runs at priority `0x24`
+(above the main thread), so a texture upload cannot starve it.
+
+For the black screen after `New Game`, the frontend now logs the frame number,
+instance count, sprite count and frame size on every frame change, plus the
+upload failure count every 600 ticks. An image that failed to upload is no
+longer retried every frame; the retry stalled the loop on the same read and
+block create.
+
+- `dist/sd/switch/fnac3/fnac3recomp.nro`, title `FNAC3 1215c`.
+- Not checked: no hardware run of this build yet.
+
 ## 2026-12-15 — The game runs on retail hardware: Menu, picture and sound
 
 - Hardware run of `FNAC3 1215b`: the Menu of the game shows on the Switch

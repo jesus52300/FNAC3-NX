@@ -325,6 +325,11 @@ static void free_pending(void) {
 // Upload image `index` from assets.fnac. The source bytes go into their own
 // GPU-visible block, kept alive until the fence of this frame signals.
 static unsigned long g_uploadFailures;
+// An image that did not fit stays missing; retrying it every frame would stall
+// the loop with the same read and block create.
+static uint8_t g_texFailed[MAX_IMAGES];
+static uint32_t g_frameUploads;
+static uint32_t g_frameFails;
 
 // Log the memory the process holds. A homebrew applet has a smaller budget
 // than a full application, so a texture that does not fit shows up here.
@@ -361,6 +366,8 @@ static bool upload_texture(uint32_t index) {
         boot_log("upload fail src", (long)index);
         boot_mem("used MB");
         g_uploadFailures++;
+        g_frameFails++;
+        g_texFailed[index] = 1;
         return false;
     }
     memcpy(dkMemBlockGetCpuAddr(src), data, e.size);
@@ -387,6 +394,8 @@ static bool upload_texture(uint32_t index) {
         boot_log("upload fail image", (long)index);
         boot_mem("used MB");
         g_uploadFailures++;
+        g_frameFails++;
+        g_texFailed[index] = 1;
         return false;
     }
     dkImageInitialize(&t.image, &layout, t.mem, 0);
@@ -465,7 +474,13 @@ static void create_white_texture(void) {
 }
 
 static void ensure_texture(uint32_t index) {
-    if (index < g_assetCount && !g_tex[index].ready) upload_texture(index);
+    if (index >= g_assetCount || g_tex[index].ready || g_texFailed[index]) return;
+    g_frameUploads++;
+    if (upload_texture(index)) return;
+    if (!g_texFailed[index]) {
+        g_frameFails++;
+        g_texFailed[index] = 1;
+    }
 }
 
 static void step(const char* text) {
@@ -876,6 +891,7 @@ int main(int argc, char** argv) {
         fnac_set_key(VK_ANY, down ? 1 : 0);
 
         static unsigned long long ticks = 0;
+        static int32_t last_frame = -1;
         fnac_tick();
         audio_update();
         ticks++;
@@ -883,9 +899,26 @@ int main(int argc, char** argv) {
         if (fnac_quit_requested()) break;
         build_frame_view();
 
+        // A frame change is where the game loads a new level's objects and
+        // images. Log it, so a black screen says which frame it is.
+        int32_t this_frame = fnac_frame();
+        bool frame_changed = this_frame != last_frame;
+        if (frame_changed) {
+            last_frame = this_frame;
+            g_frameUploads = 0;
+            g_frameFails = 0;
+        }
+
         dkCmdBufClear(g_cmdbuf);
 
         size_t count = fnac_sprites(sprites, MAX_SPRITES);
+        if (frame_changed) {
+            boot_log("frame", (long)this_frame);
+            boot_log("frame instances", (long)fnac_instance_count());
+            boot_log("frame sprites", (long)count);
+            boot_log("frame size w", (long)fnac_frame_width());
+            boot_log("frame size h", (long)fnac_frame_height());
+        }
         for (size_t i = 0; i < count; i++) {
             if (sprites[i].image < g_assetCount) ensure_texture(sprites[i].image);
         }
@@ -963,6 +996,8 @@ int main(int argc, char** argv) {
         if (ticks == 60) boot_mem("used MB at 60");
         if (ticks % 600 == 0) {
             boot_log("ticks", (long)ticks);
+            boot_log("sprites", (long)count);
+            boot_log("upload fails", (long)g_uploadFailures);
             boot_mem("used MB");
         }
     }
