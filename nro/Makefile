@@ -19,7 +19,7 @@ BUILD       := build
 SOURCES     := source
 INCLUDES    := include
 
-APP_TITLE   := FNAC 3 Recomp
+APP_TITLE   := FNAC3 1215b
 APP_AUTHOR  := fnac3-recomp
 APP_VERSION := 0.2.0
 NO_ICON     := 1
@@ -33,8 +33,11 @@ CFLAGS  += $(INCLUDE) -D__SWITCH__
 
 CXXFLAGS := $(CFLAGS) -std=gnu++17 -fno-exceptions -fno-rtti
 ASFLAGS  := -g $(ARCH)
-LDFLAGS  := -specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
+LDFLAGS  := -specs="$(CURDIR)/switch.specs" -g $(ARCH) -Wl,-Map,$(notdir $*.map)
 LDFLAGS  += -Wl,--allow-multiple-definition -Wl,-z,notext
+# switch.specs points the linker at our own switch.ld. It keeps .rodata in the
+# writable part of the NRO. Rust tables of pointers need a relocation, and the
+# loader kills the program when a relocation writes to the read-only part.
 
 # RUSTLIB is passed by scripts/build-nro.sh: the fnac-runtime static library
 # built for aarch64-unknown-none (Rust, no_std).

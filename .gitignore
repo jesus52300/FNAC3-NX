@@ -38,3 +38,7 @@ nro/romfs/
 nro/*.elf
 nro/*.nacp
 nro/*.lst
+
+# Local build output and chat attachments
+nro/build-*/
+.cloud-attachments/

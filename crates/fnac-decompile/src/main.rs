@@ -222,10 +222,14 @@ fn main() -> ExitCode {
         }
         for c in rt.channels.iter().take(6) {
             println!(
-                "  {:4} {:32} {:8.0} ms left",
+                "  {:4} ch{:2} {:32} {:8.0} ms left vol {} pan {} hz {}",
                 c.handle,
+                c.slot,
                 c.name,
-                (c.end_ms - rt.time_ms).max(0.0)
+                (c.end_ms - rt.time_ms).max(0.0),
+                c.volume,
+                c.pan,
+                c.frequency
             );
         }
         for s in sprites.iter().take(n.min(8)) {

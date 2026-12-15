@@ -102,14 +102,35 @@ pub struct SoundChannel {
     /// Sound handle from the game data (0 when only the name is known).
     pub handle: u32,
     pub name: String,
+    /// Fusion channel number used by the channel actions (1..n). 0 means the
+    /// play was not tied to a numbered channel.
+    pub slot: i32,
     /// Length of one play in milliseconds.
     pub duration_ms: f64,
     /// Time in milliseconds when the current play ends.
     pub end_ms: f64,
+    /// Milliseconds of the sample already played (SetSamplePosition).
+    pub position_ms: f64,
     /// Repeats left: -1 = loop forever, 0 = stop after this play.
     pub loops_left: i32,
     /// 0-100, from the volume actions. The frontend applies it.
     pub volume: i32,
+    /// -100 left, 0 centre, 100 right (SetChannelPan).
+    pub pan: i32,
+    /// Playback rate in Hz; 0 keeps the sample's own rate.
+    pub frequency: i32,
+}
+
+/// True when a channel plays the sample the events named, by handle or by
+/// name, as Fusion's sample parameters allow.
+fn channel_matches(c: &SoundChannel, handle: u32, name: &str) -> bool {
+    if handle > 0 {
+        c.handle == handle
+    } else if !name.is_empty() {
+        c.name.eq_ignore_ascii_case(name)
+    } else {
+        false
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -188,6 +209,8 @@ pub struct Runtime<'a> {
     /// renderer and asset pack use). They are not the same number.
     image_by_handle: BTreeMap<u16, usize>,
     ticks: u64,
+    /// State of the generator behind the system expression Random (`-1/1`).
+    pub rand_state: u32,
 }
 
 impl<'a> Runtime<'a> {
@@ -254,6 +277,7 @@ impl<'a> Runtime<'a> {
             default_layers: Vec::new(),
             image_by_handle,
             ticks: 0,
+            rand_state: 1,
         }
     }
 
@@ -980,6 +1004,19 @@ impl<'a> Runtime<'a> {
     /// it once, a positive number repeats it, a negative number loops forever.
     /// A new play of the same sample replaces the old one.
     pub fn play_sound(&mut self, handle: u32, name: &str, loops: i32) -> bool {
+        self.play_channel_sound(handle, name, loops, 0)
+    }
+
+    /// Start a sample on a numbered channel (`-2/11` PlayChannelSample and
+    /// `-2/12` PlayLoopingChannelSample). A channel number replaces what that
+    /// channel played before, as Fusion's channel samples do.
+    pub fn play_channel_sound(
+        &mut self,
+        handle: u32,
+        name: &str,
+        loops: i32,
+        slot: i32,
+    ) -> bool {
         self.sound_plays.push((handle, String::from(name)));
         let Some((handle, duration_ms)) = self.sound_info(handle, name) else {
             return false;
@@ -987,7 +1024,11 @@ impl<'a> Runtime<'a> {
         if duration_ms <= 0.0 {
             return false;
         }
-        self.stop_sound(handle, name);
+        if slot > 0 {
+            self.channels.retain(|c| c.slot != slot);
+        } else {
+            self.stop_sound(handle, name);
+        }
         let channel = SoundChannel {
             handle,
             name: self
@@ -997,10 +1038,14 @@ impl<'a> Runtime<'a> {
                 .find(|s| s.handle == handle)
                 .map(|s| s.name.clone())
                 .unwrap_or_else(|| String::from(name)),
+            slot,
             duration_ms,
             end_ms: self.time_ms + duration_ms,
+            position_ms: 0.0,
             loops_left: loops,
             volume: 100,
+            pan: 0,
+            frequency: 0,
         };
         self.channels.push(channel);
         true
@@ -1021,6 +1066,88 @@ impl<'a> Runtime<'a> {
 
     pub fn stop_all_sounds(&mut self) {
         self.channels.clear();
+    }
+
+    /// Stop one numbered channel (`-2/15` StopChannel).
+    pub fn stop_channel(&mut self, slot: i32) {
+        if slot <= 0 {
+            return;
+        }
+        self.channels.retain(|c| c.slot != slot);
+    }
+
+    /// `-2/-8` ChannelNotPlaying: true when nothing plays on that channel.
+    pub fn channel_playing(&self, slot: i32) -> bool {
+        slot > 0 && self.channels.iter().any(|c| c.slot == slot)
+    }
+
+    /// `-2/17` SetChannelVolume: 0-100.
+    pub fn set_channel_volume(&mut self, slot: i32, volume: i32) {
+        if slot <= 0 {
+            return;
+        }
+        for c in self.channels.iter_mut().filter(|c| c.slot == slot) {
+            c.volume = volume.clamp(0, 100);
+        }
+    }
+
+    /// `-2/18` SetChannelPan: -100 left, 0 centre, 100 right.
+    pub fn set_channel_pan(&mut self, slot: i32, pan: i32) {
+        if slot <= 0 {
+            return;
+        }
+        for c in self.channels.iter_mut().filter(|c| c.slot == slot) {
+            c.pan = pan.clamp(-100, 100);
+        }
+    }
+
+    /// `-2/32` SetChannelFrequency: playback rate in Hz, 0 = the sample rate.
+    pub fn set_channel_frequency(&mut self, slot: i32, hz: i32) {
+        if slot <= 0 {
+            return;
+        }
+        for c in self.channels.iter_mut().filter(|c| c.slot == slot) {
+            c.frequency = hz.max(0);
+        }
+    }
+
+    /// `-2/21` SetSampleVolume: every play of that sample, 0-100.
+    pub fn set_sample_volume(&mut self, handle: u32, name: &str, volume: i32) {
+        for c in self.channels.iter_mut() {
+            if channel_matches(c, handle, name) {
+                c.volume = volume.clamp(0, 100);
+            }
+        }
+    }
+
+    /// `-2/23` SetSamplePan: every play of that sample.
+    pub fn set_sample_pan(&mut self, handle: u32, name: &str, pan: i32) {
+        for c in self.channels.iter_mut() {
+            if channel_matches(c, handle, name) {
+                c.pan = pan.clamp(-100, 100);
+            }
+        }
+    }
+
+    /// `-2/33` SetSampleFrequency: playback rate in Hz.
+    pub fn set_sample_frequency(&mut self, handle: u32, name: &str, hz: i32) {
+        for c in self.channels.iter_mut() {
+            if channel_matches(c, handle, name) {
+                c.frequency = hz.max(0);
+            }
+        }
+    }
+
+    /// `-2/19` SetSamplePosition: move the play head inside the sample.
+    pub fn set_sample_position(&mut self, handle: u32, name: &str, ms: f64) {
+        let now = self.time_ms;
+        for c in self.channels.iter_mut() {
+            if channel_matches(c, handle, name) {
+                let position = ms.clamp(0.0, c.duration_ms);
+                c.position_ms = position;
+                c.end_ms = now + (c.duration_ms - position);
+            }
+        }
     }
 
     /// "A sample is playing": matches the named sample, or any sample when
@@ -1058,6 +1185,7 @@ impl<'a> Runtime<'a> {
             if channel.loops_left > 0 {
                 channel.loops_left -= 1;
             }
+            channel.position_ms = 0.0;
             channel.end_ms = now + channel.duration_ms;
             i += 1;
         }

@@ -42,6 +42,7 @@ Conditions:
 | `2/-1` | compare current animation frame |
 | `2/-14`, `2/-4` | collision / overlapping object |
 | `7/-81` | compare counter value |
+| `-2/-1`, `-2/-8` | Sound: sample not playing / channel not playing |
 
 Actions:
 
@@ -60,9 +61,14 @@ Actions:
 | `2/49` | set alterable string |
 | `2/61` | move to layer |
 | `7/80`, `7/81`, `7/82` | set / add / subtract counter |
-| `-2/11` | Sound: play a sample (one play for now) |
-| `-2/12` | Sound: stop the named sample |
-| `-2/15` | Sound: stop every sample |
+| `-2/1` | Sound: stop every sample |
+| `-2/11` | Sound: play a sample on a channel |
+| `-2/12` | Sound: play a looping sample on a channel |
+| `-2/15` | Sound: stop one channel |
+| `-2/17`, `-2/18` | Sound: set channel volume / pan |
+| `-2/19`, `-2/21`, `-2/23` | Sound: set sample position / volume / pan |
+| `-2/32`, `-2/33` | Sound: set channel / sample frequency |
+| `-2/0`, `-2/4`, `-2/6` | Sound: play, play looping, stop a sample |
 | `33/80` | Text Blitter: set text |
 | `33/129` | Text Blitter: append text |
 | `7/24` | counter: clear timer (recorded, no state change) |
@@ -70,7 +76,11 @@ Actions:
 Expressions: constants, strings, global value, frame width/height/number,
  timer value, object count, object X/Y/left/right/top/bottom/width/height,
  animation frame/number, direction, alterable value/string, alpha, layer and
- counter value. Multi-item arithmetic with the operator items works.
+ counter value. Arithmetic is parsed with the Fusion precedence (`+ -`, then
+ `* / mod`, then `^`) and the parenthesis items `-1/-1` and `-1/-2`, like
+ Anaconda's evaluater. System functions `-1/1` Random (0..n-1) and `-1/10`
+ Sin, `-1/11` Cos (degrees) are implemented; Fusion stores each argument as a
+ nested expression that ends at its closing parenthesis.
 
 Event groups are structural: Fusion stores a group as system condition
 `-1/-10` (parameter 38 = flags, id, name) and an end marker `-1/-11`. The
@@ -88,7 +98,7 @@ Still missing and reported at run time: backdrop overlap `2/-23`, compare
 alterable string `2/-36`, the animation direction mask `2/-8`, shader effects
 `2/63` and `2/64`, movement and speed actions, the rest of the Text Blitter
 actions (`33/3`, `33/66`, `33/1` and others), counter actions `7/26`, `7/27`,
-`7/60`, `7/64`, sound actions, the `Layer` extension, the `kcini` save file
+`7/60`, `7/64`, the music and pause sound actions, the `Layer` extension, the `kcini` save file
 persistence and the Box2D/Platform extensions.
 
 `type/num` is the pair Fusion stores for each condition and action. The

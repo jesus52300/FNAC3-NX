@@ -4,6 +4,226 @@ Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`).
 
+## 2026-12-15 — The game runs on retail hardware: Menu, picture and sound
+
+- Hardware run of `FNAC3 1215b`: the Menu of the game shows on the Switch
+  screen, sharp, with the game title, `New Game`, `Ver. 1.0.3` and the gear
+  button, and the menu music plays clean. So the whole path works: the NRO
+  loads, the packed IR decodes, the event VM runs the Menu events, deko3d draws
+  the sprite list with BC1/BC3 textures and `audout` plays the game's own Ogg
+  samples.
+- This confirms the read-only relocation fix for good: the same image now runs
+  instead of faulting in `__nx_dynamic`.
+- What is left is coverage, not start-up: `2/64` SetEffectParameter, shader
+  effects, Text Blitter (partly), and music/pause actions still report as not
+  implemented.
+
+## 2026-12-15 — Start-up is fixed on hardware; diag no longer stops the boot
+
+- Hardware run of `FNAC3 1215a` with `diag.txt` on the card: every start-up
+  step printed and stayed on the screen. `fs` ok, `sdmc:` mounted, `boot.log`
+  opened, applet type 0 (Application), `game.fnac` 3,285,626 bytes read at
+  `0x15c88ef000`, assets 3270, `snds.fnac` 138 samples, pack 11, frame 4,
+  `fnac_init` 0. The read-only relocation fault is gone.
+- The diag stop is removed: when the text steps are done, the program calls
+  `consoleExit` and gives the display to deko3d, so the game draws the Menu.
+  Later diag lines go to `boot.log` only (a closed console must not be used).
+- `+` on the diag screen still ended with the system error dialog. The old
+  diag path returned without `fsExit`, `audio_shutdown` or the deko3d cleanup.
+  That path is gone; `+` now leaves through the normal loop end.
+- `dist/sd/switch/fnac3/fnac3recomp.nro`, title `FNAC3 1215b`.
+- Not checked: no hardware run of this build yet.
+
+## 2026-12-15 — First hardware run exits to the HOME menu; the NRO now logs why
+
+- The first hardware start of the test build went back to the Switch HOME menu.
+  That is a crash or a fast exit, and the old build said nothing about it.
+- The build now writes more to `boot.log`: applet type, total and used memory,
+  every Rust init step (`decode start`, `decode ok`, `runtime start`,
+  `frame entered`), the panic message, and a `used MB` line at tick 60 and every
+  600 ticks. A failed texture block logs its image index and the memory left.
+- Three draw-list arrays of 8192 ints are now static. They sat on the main
+  thread stack and could overflow it while drawing.
+- A graphics failure now shows a console message instead of running on with a
+  null device or swapchain.
+- Not checked: no hardware run yet with this build, and no audio.
+- Second hardware report: no `boot.log` at all and no error dialog, started from
+  the Album with R. The NRO begins with the standard homebrew header
+  (`HOMEBREW` at 0x8, `NRO0` at 0x10), so hbmenu accepts it. No log means the
+  program died before its first write, or the write path itself failed. A
+  probe NRO (`nro/probe/probe.c`, `scripts/build-probe.sh`, 213 KB) now prints
+  applet type, memory, `fsInitialize` and `fsdevMountSdmc` results, file reads
+  and `appletMainLoop`, on screen and to `probe.log`.
+- Probe 1 on hardware (Album + R): it ran and showed text. applet type 0
+  (Application), `fsInitialize` 0, sdmc already mounted (`fsdevMountSdmc`
+  returns 0x559 because libnx mounts it at startup), `game.fnac` found
+  (3,285,626 bytes, head `FNACIR0`), `appletMainLoop` 1. Memory: 3189 MB
+  total, 3185 MB used, so about 4 MB free. That is the first real suspect:
+  deko3d needs frame buffers and blocks, and the game also reads 3.3 MB of
+  data. Probe 2 now tests malloc from 1 to 256 MB, `dkDeviceCreate`, an 8 MB
+  block, a 1024x768 render target block and `dkQueueCreate`.
+- Probe 2 on hardware: ALL PASS. malloc 1..256 MB ok, `dkDeviceCreate` 1,
+  8 MB block 1, 3072 KB frame image 1, 3x frame block 1, `dkQueueCreate` 1.
+  So memory is not the limit (the 3185 MB "used" is the system pool, not the
+  process) and deko3d starts in applet mode. Yet `boot.log` still does not
+  appear. Next step: diag mode. With `sdmc:/switch/fnac3/diag.txt` on the
+  card, main prints every start-up step on the screen (applet, log path, data
+  files, pack, `fnac_init`, sounds) and stops before the graphics start. A
+  black screen means the program dies before main; text means main runs and
+  the log path is wrong or invisible.
+- Cause found with the Atmosphère crash reports from the SD card
+  (`sd:/atmosphere/crash_reports/`). Both runs died in libnx's `__nx_dynamic`
+  at module + 0x5c6c0, instruction `str x0, [x4, x2]` with `x4` = module base
+  and `x2` = 0x7c2c8, so it wrote to module + 0x7c2c8. That address is inside
+  `.rodata`, which the loader maps with no write access, so the write faults.
+  `scripts/reloc-report.py` showed the pattern: `hello.elf` had all 17
+  relocations in the writable segment, but the game ELF had 23 relocations in
+  the read-only segment. They come from `core::unicode`, `core::num::flt2dec`
+  and other Rust `static` tables of pointers: Rust puts them in `.rodata`,
+  while GCC puts such tables in `.data.rel.ro` (writable). libnx's
+  `switch.ld` puts `.rodata` in the read-only segment.
+  Fix: `nro/switch.ld` (a copy of libnx's script) puts `.rodata` and the
+  sections after it in the writable segment, and `nro/switch.specs` (a copy of
+  libnx's specs) points the linker at it. Two `-T` options do not work: ld
+  joins both scripts and then reports overlapping sections.
+  After the fix all 40 relocations are in the writable segment, and the NRO is
+  text 0x79000, ro 0x1000, data 0x23000, bss 0xc5000.
+- Hardware result of the bisect: `hello.nro` (tiny main, same objects,
+  deko3d, audio, stb_vorbis, Rust runtime) prints its text and runs. So the
+  build and the link are good, and the Rust library is good.
+  `fnac3recomp.nro` built with `-DFNAC_FORCE_DIAG` (first statements:
+  `g_diag = 1; consoleInit(NULL); diagf(...)`, confirmed in the disassembly at
+  `main+0x28`) shows nothing and drops back to the HOME menu. Offline checks
+  found no fault: `scripts/check-relocs.py` shows all 526 RELR words hold
+  in-image pointers (same as `hello.nro`), both `.init_array` entries are
+  real functions, the extra C++ constructor only writes one byte. The two
+  remaining differences are size (655 KB / 492 KB text / 805 KB BSS against
+  209 KB / 209 KB / 21 KB) and the amount of code. Next test:
+  `hellobig.nro` (1.2 MB, 1 MB extra data) and `hellobss.nro` (8 MB extra
+  empty memory) separate size from code.
+- Diag mode on hardware: black screen, back to the HOME menu, still no
+  `boot.log`. So `main` is probably never reached, even though probe 2 (a
+  smaller NRO built with the same devkitA64, libnx and deko3d) runs fine.
+  Checked in the ELF: one `_start` at 0, `main` in `.text`, `.init_array` has
+  two valid entries (`__frame_dummy_init_array_entry`,
+  `_GLOBAL__sub_I_kSpriteVsh_len`), `.relr.dyn` usable (the probe also uses
+  RELR), `main` frame only 0xA80 bytes, BSS 805,216 bytes. Nothing obviously
+  wrong, so the next step is a bisect: `hello.nro` (tiny main, same objects,
+  deko3d, audio, stb_vorbis and Rust library) against `fnac3recomp.nro` built
+  with `-DFNAC_FORCE_DIAG` (prints the first line of main before anything
+  else). The NACP title is now `FNAC3 1214c` so the hbmenu entry shows which
+  build the console loads. Also ask for `sd:/atmosphere/crash_reports/` and
+  `sd:/atmosphere/fatal_errors/`, which hold a fault address when the loader
+  kills the applet.
+
+## 2026-12-15 — Expressions parse like Fusion; the Menu has no missing logic
+
+- **The expression reader was not Fusion's.** It read the item list left to
+  right, so `32 + Cos(v*64)` could not work, and every function argument was a
+  guess. Anaconda's `player/event/evaluater.pyx` shows a precedence-climbing
+  evaluater, and `player/event/expressions/common.pyx` shows that a function
+  argument is a nested expression that ends at a closing parenthesis. Both are
+  now in `event.rs`: `eval_expr` (precedence) calls `eval_primary` (operand or
+  function), and the parenthesis items `-1/-1` / `-1/-2` open and close a
+  group.
+- Operator precedence is `+ -` first, then `* / mod`, then `^`; an operator
+  item is `object_type 0`.
+- **Sin and Cos work.** Fusion's `Sin(x)` and `Cos(x)` take an angle in
+  degrees (Anaconda: `sin(radians(argument))`). The runtime converts degrees,
+  reduces the angle to [0, 90] and uses a short series, because `no_std` has no
+  `f64::sin`. `Random(n)` stays 0..n-1.
+- Result on the real EXE: the Menu now reports **0 missing conditions, 0
+  missing expressions** and one missing action (`2/64`, the shader effect
+  parameter). The menu objects that move on a sine/cosine path now hold sane
+  positions (object 23 at 9,-59 instead of no value), and `Menu Theme` gets the
+  volume the events set (40).
+- The click test still leaves the Menu for `riddle` at tick 24, the night room
+  (frame 9) is still clean, and the Theater Intro still plays and jumps at
+  tick 254.
+- NRO rebuilt with these changes (655,416 bytes) and copied to
+  `dist/sd/switch/fnac3/`. `PACK_VERSION` stays 11; the packed data did not
+  change.
+- Open: `2/64` SetEffectParameter and the shader effects, the music and pause
+  sound actions, the rest of the Text Blitter actions, and the hardware check.
+
+## 2026-12-15 — The NRO plays sound: Ogg decode and audout
+
+- New `nro/source/audio.cpp` and `audio.h`. The frontend loads `sounds.fnac`
+  (the game's own Ogg Vorbis bytes), decodes a sample with `stb_vorbis` when a
+  channel first needs it, and mixes to the 48 kHz stereo output of libnx
+  `audout` on its own thread.
+- `stb_vorbis.c` v1.25 (public domain, from nothings/stb) sits in
+  `nro/source/`, because the Makefile compiles `source/*.c`. It is the only
+  new third-party file; the game data stays out of the repository.
+- Mixing follows the runtime state: playback starts at the channel's
+  `position_ms`, rate is the channel frequency (or the sample's own rate),
+  volume is 0-100, and pan is -100..100. Linear interpolation resamples to
+  48 kHz. Four 1024-frame buffers (85 ms) are queued; decoded samples live in
+  a six-entry cache so a long track is not decoded twice.
+- `crates/fnac-runtime` gained `FnacSound` and `fnac_sounds()`, which copy the
+  playing channels for the mixer thread. `main.cpp` copies that list once per
+  frame after `fnac_tick()`, under a libnx mutex, so the event thread never
+  races the audio thread. The boot log now has `sounds ready <count>` or the
+  reason it is silent.
+- New tool `tools/check_soundbank.py` checks `sounds.fnac` with the same
+  rules as `audio.cpp`: 138 entries, 138 Ogg files, handles 0..139, unique
+  138, and the index ends exactly at the end of the file.
+- Checks: `cargo build --release` passes, `scripts/build-nro.sh` builds
+  `fnac3recomp.nro` (651,320 bytes) with the Rust runtime, `audio.cpp` and
+  `stb_vorbis.c`, and it is copied to `dist/sd/switch/fnac3/`.
+- Not checked: no audio has been heard. I cannot run the NRO here, so the
+  first play, the mix level, the pan and the decode time on the Switch are
+  still unknown. A long music track may under-run the first time it decodes;
+  the boot log and the ears are the test.
+
+## 2026-12-15 — Sound actions use their real names; the intro now plays and leaves
+
+- **The sound action numbers were guessed wrong.** Anaconda's action table for
+  extension `-2` gives the real names: `0` PlaySample, `1` StopAllSamples,
+  `4` PlayLoopingSample, `6` StopSample, `11` PlayChannelSample,
+  `12` PlayLoopingChannelSample, `15` StopChannel, `17` SetChannelVolume,
+  `18` SetChannelPan, `19` SetSamplePosition, `21` SetSampleVolume,
+  `32` SetChannelFrequency, `33` SetSampleFrequency, and the rest are music and
+  pause actions this game never uses. The old code ran `12` as "stop sample"
+  and `15` as "stop every sample", which killed sounds the game wanted.
+- The parameter order comes from the game's own data, not from a guess:
+  `11` is (sample, channel), `12` is (sample, channel, loops), `15` is
+  (channel), `17`/`18`/`32` are (channel, value), `19`/`21`/`33` are
+  (sample, value). A loop count of 0 means "loop forever".
+- Channels now keep their number, volume, pan, frequency and play position.
+  `SoundChannel` gained `slot`, `pan`, `frequency` and `position_ms`, and the
+  runtime gained `play_channel_sound`, `stop_channel`, `channel_playing`,
+  `set_channel_*` and `set_sample_*`. New tool `tools/sound_events.py` prints
+  one frame's sound events.
+- **Conditions were inverted.** The condition table says `-2/-1` is
+  SampleNotPlaying and `-2/-8` is ChannelNotPlaying. The old code treated
+  `-2/-1` as "is playing", so every test was backwards.
+- **"Run this event once" was cleared every tick.** `run_events` cleared the
+  once latch at the end of each pass, so an event with it ran on every tick.
+  The latch now lives until the frame restarts, as in Fusion. This was why the
+  rain and generic ambience restarted 900 times in 900 ticks in the old
+  builds; the night room now requests 2 plays in 600 ticks.
+- **System expression `-1/1` Random is implemented.** Fusion's Random(n)
+  returns 0..n-1; the runtime uses the MSVC generator. Every use in this game
+  gives a constant argument, and the argument item is consumed. The
+  parenthesis markers `-1/-1` and `-1/-2` are dropped from the item list, so
+  they no longer break arithmetic.
+- Results on the real EXE (`--run 600`):
+  - Frame 9 `Frame 2`: 0 missing conditions, expressions and actions; one rain
+    channel on slot 2.
+  - Frame 4 `Menu`: 0 missing conditions; still missing `-1/10` Sin, `-1/11`
+    Cos and action `2/64` (shader parameter). It now starts `Menu Theme` on
+    channel 1, which the old mapping never played.
+  - Frame 20 `Theater Intro`: `static` then `Cindy's Garden` on channel 1 at
+    volume 50, then the frame jumps to frame 15 `Cindy's Garden` at tick 254.
+    Before this work the intro had no exits at all.
+  - Frame 0 `Start`: frame 11 `6AM` at tick 1, then frame 20 `Theater Intro` at
+    tick 496, with `static` at volume 41.
+- `docs/OPCODES.md` now lists the real sound meanings. `PACK_VERSION` stays
+  11, because the packed data did not change.
+- Open: Ogg decode and the `audout` mixer in the NRO, the music and pause
+  actions, `Sin`/`Cos`, and a check on hardware.
+
 ## 2026-12-14 — Expressions keep their operators; the Menu click now leaves the frame
 
 - **Bug:** the expression reader in `parse.rs` ended every expression item 4

@@ -23,6 +23,13 @@ extern "C" {
     fn malloc(size: usize) -> *mut u8;
     fn free(ptr: *mut u8);
     fn abort() -> !;
+    /// Frontend hook: writes one line to boot.log. Never returns a value.
+    fn fnac_boot_note(msg: *const u8, len: usize);
+}
+
+/// Write one line to the frontend's boot log (no-op if it is closed).
+fn boot_note(msg: &str) {
+    unsafe { fnac_boot_note(msg.as_ptr(), msg.len()) }
 }
 
 struct LibnxAlloc;
@@ -61,7 +68,17 @@ unsafe impl GlobalAlloc for LibnxAlloc {
 static ALLOC: LibnxAlloc = LibnxAlloc;
 
 #[panic_handler]
-fn panic(_info: &PanicInfo) -> ! {
+fn panic(info: &PanicInfo) -> ! {
+    // Leave a line in boot.log before the process dies. A Switch build shows
+    // no text for an abort, so this is the only clue on hardware.
+    let mut text = "panic";
+    if let Some(s) = info.message().as_str() {
+        text = s;
+    }
+    boot_note(text);
+    if let Some(loc) = info.location() {
+        boot_note(loc.file());
+    }
     unsafe { abort() }
 }
 
@@ -98,6 +115,7 @@ pub extern "C" fn fnac_init(data: *const u8, len: usize, start_frame: i32) -> i3
         set_init_error("game.fnac is empty");
         return 1;
     }
+    boot_note("decode start");
     let bytes = unsafe { core::slice::from_raw_parts(data, len) };
     let game = match fusion_core::bin::decode(bytes) {
         Ok(g) => g,
@@ -106,13 +124,17 @@ pub extern "C" fn fnac_init(data: *const u8, len: usize, start_frame: i32) -> i3
             return 2;
         }
     };
+    boot_note("decode ok");
     if start_frame < 0 || start_frame as usize >= game.frames.len() {
         set_init_error("start frame is outside the game");
         return 3;
     }
     let game: &'static fusion_core::Game = Box::leak(Box::new(game));
+    boot_note("runtime start");
     let mut rt = Runtime::new(game);
+    boot_note("runtime ok");
     rt.enter_frame(start_frame as usize);
+    boot_note("frame entered");
     unsafe {
         *core::ptr::addr_of_mut!(STATE) = Some(State { rt });
         *core::ptr::addr_of_mut!(QUIT) = false;
@@ -239,6 +261,53 @@ pub extern "C" fn fnac_mouse_button(button: i32, down: i32) {
             s.rt.mouse_right_pressed = true;
         }
     }
+}
+
+/// One playing sound, as the audio thread sees it. The audio itself is
+/// decoded by the frontend; this is the state the events wrote.
+#[repr(C)]
+pub struct FnacSound {
+    pub handle: u32,
+    /// Fusion channel number (0 when the play is not tied to a channel).
+    pub slot: i32,
+    /// 0-100.
+    pub volume: i32,
+    /// -100 left, 0 centre, 100 right.
+    pub pan: i32,
+    /// Playback rate in Hz, 0 = the sample's own rate.
+    pub frequency: i32,
+    /// How far into the sample the play is, in milliseconds.
+    pub position_ms: f32,
+    /// Length of one play in milliseconds.
+    pub duration_ms: f32,
+}
+
+/// Fill up to `cap` playing sounds and return the number written. The frontend
+/// copies this list under a lock, then decodes and mixes outside it.
+#[no_mangle]
+pub extern "C" fn fnac_sounds(out: *mut FnacSound, cap: usize) -> usize {
+    if out.is_null() || cap == 0 {
+        return 0;
+    }
+    let Some(s) = (unsafe { state() }) else { return 0 };
+    let now = s.rt.time_ms;
+    let buf = unsafe { core::slice::from_raw_parts_mut(out, cap) };
+    let mut n = 0;
+    for c in s.rt.channels.iter().take(cap) {
+        let remaining = (c.end_ms - now).max(0.0);
+        let played = (c.duration_ms - remaining).max(0.0);
+        buf[n] = FnacSound {
+            handle: c.handle,
+            slot: c.slot,
+            volume: c.volume,
+            pan: c.pan,
+            frequency: c.frequency,
+            position_ms: played as f32,
+            duration_ms: c.duration_ms as f32,
+        };
+        n += 1;
+    }
+    n
 }
 
 /// Fill up to `cap` sprites and return the number written.

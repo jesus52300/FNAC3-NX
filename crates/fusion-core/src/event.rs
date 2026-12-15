@@ -28,6 +28,47 @@ pub const CMP_LOWER: i16 = 3;
 pub const CMP_GREATER_OR_EQUAL: i16 = 4;
 pub const CMP_GREATER: i16 = 5;
 
+/// Fusion's Sin and Cos take an angle in degrees; Anaconda's player converts
+/// it with `radians()` before calling the C library. The angle is reduced to
+/// [0, 90] here so a short series is exact to well under one unit of the
+/// 1/1000000 precision the events need.
+fn sin_degrees(deg: f64) -> f64 {
+    let mut a = deg % 360.0;
+    if a < 0.0 {
+        a += 360.0;
+    }
+    let quadrant = (a / 90.0) as i32;
+    let rest = (a - 90.0 * f64::from(quadrant)) * core::f64::consts::PI / 180.0;
+    match quadrant {
+        0 => sin_series(rest),
+        1 => cos_series(rest),
+        2 => -sin_series(rest),
+        _ => -cos_series(rest),
+    }
+}
+
+fn cos_degrees(deg: f64) -> f64 {
+    sin_degrees(deg + 90.0)
+}
+
+fn sin_series(x: f64) -> f64 {
+    let x2 = x * x;
+    x * (1.0
+        + x2 * (-1.0 / 6.0
+            + x2 * (1.0 / 120.0
+                + x2 * (-1.0 / 5040.0 + x2 * (1.0 / 362880.0 - x2 / 39916800.0)))))
+}
+
+fn cos_series(x: f64) -> f64 {
+    let x2 = x * x;
+    1.0 + x2
+        * (-0.5
+            + x2 * (1.0 / 24.0
+                + x2 * (-1.0 / 720.0
+                    + x2 * (1.0 / 40320.0
+                        + x2 * (-1.0 / 3628800.0 + x2 / 479001600.0)))))
+}
+
 /// `no_std` power: Fusion only uses integer exponents in this game.
 fn pow(base: f64, exp: f64) -> f64 {
     let ax = if exp < 0.0 { -exp } else { exp };
@@ -137,7 +178,10 @@ impl<'a> Runtime<'a> {
         if start {
             self.start_pass = false;
         }
-        self.events_once.clear();
+        // "Run this event once" stays latched until the frame restarts, which
+        // is what Fusion does. Clearing it here made the latch fire on every
+        // tick, so an event like the rain start at frame start replayed its
+        // samples 900 times in 900 ticks.
         self.clear_due_timers();
         // AnimationFinished is an event that happened during this pass. Every
         // condition may read it, so clear it only after the whole pass.
@@ -484,15 +528,19 @@ impl<'a> Runtime<'a> {
                     }
                 }
             }
-            // Sound object: "a sample is playing". The parameter stores the
-            // sound handle, its flags word and the sample name.
+            // Sound object conditions, named from Anaconda's condition table
+            // for extension -2: -1 SampleNotPlaying, -8 ChannelNotPlaying.
             (-2, -1) => {
                 let (handle, flags, name) = self.sound_param(&cond.params, 0);
                 let _ = flags;
-                self.sound_playing(handle, &name)
+                !self.sound_playing(handle, &name)
             }
-            // Other sound conditions need channel or music state that the
-            // engine does not model yet.
+            (-2, -8) => {
+                let slot = self.eval_param_number(&cond.params, 0, scope)? as i32;
+                !self.channel_playing(slot)
+            }
+            // Music and pause conditions need state the engine does not model
+            // yet.
             (-2, _) => false,
             (-6, -9) => self.any_key_pressed(),
             (-6, -2) => {
@@ -854,27 +902,94 @@ impl<'a> Runtime<'a> {
                 let value = self.param_text(&action.params, 1).unwrap_or_default();
                 self.ini_set(&key, &value);
             }
-            // Sound object: play a sample on a free channel.
-            (-2, 11) => {
+            // Sound object actions. The numbers are from Anaconda's action
+            // table for extension -2, and the parameter order is what this
+            // game's events store:
+            //   1 StopAllSamples
+            //   11 PlayChannelSample        (sample, channel)
+            //   12 PlayLoopingChannelSample (sample, channel, loops)
+            //   15 StopChannel              (channel)
+            //   17 SetChannelVolume         (channel, 0-100)
+            //   18 SetChannelPan            (channel, pan)
+            //   19 SetSamplePosition        (sample, ms)
+            //   21 SetSampleVolume          (sample, 0-100)
+            //   32 SetChannelFrequency      (channel, Hz)
+            //   33 SetSampleFrequency       (sample, Hz)
+            (-2, 11) | (-2, 12) => {
                 let (handle, _flags, name) = self.sound_param(&action.params, 0);
-
-                // The second word of the sample parameter is 8 or 0 in this
-                // game. Its meaning (loop? priority?) is not documented, so a
-                // play is one pass for now.
-                self.play_sound(handle, &name, 0);
+                let slot = self.eval_param_number(&action.params, 1, scope).unwrap_or(0.0) as i32;
+                // A loop count of 0 means "loop forever" in Fusion.
+                let loops = if action.num == 12 {
+                    let count = self
+                        .eval_param_number(&action.params, 2, scope)
+                        .unwrap_or(0.0) as i32;
+                    if count <= 0 {
+                        -1
+                    } else {
+                        count
+                    }
+                } else {
+                    0
+                };
+                self.play_channel_sound(handle, &name, loops, slot);
             }
-            // Stop the named sample (or every sample when it is not named).
-            (-2, 12) => {
-                let (handle, _, name) = self.sound_param(&action.params, 0);
+            (-2, 1) => self.stop_all_sounds(),
+            (-2, 15) => {
+                let slot = self.eval_param_number(&action.params, 0, scope).unwrap_or(0.0) as i32;
+                self.stop_channel(slot);
+            }
+            (-2, 17) => {
+                let slot = self.eval_param_number(&action.params, 0, scope).unwrap_or(0.0) as i32;
+                let volume = self.eval_param_number(&action.params, 1, scope).unwrap_or(0.0) as i32;
+                self.set_channel_volume(slot, volume);
+            }
+            (-2, 18) => {
+                let slot = self.eval_param_number(&action.params, 0, scope).unwrap_or(0.0) as i32;
+                let pan = self.eval_param_number(&action.params, 1, scope).unwrap_or(0.0) as i32;
+                self.set_channel_pan(slot, pan);
+            }
+            (-2, 19) => {
+                let (handle, _flags, name) = self.sound_param(&action.params, 0);
+                let ms = self.eval_param_number(&action.params, 1, scope).unwrap_or(0.0);
+                self.set_sample_position(handle, &name, ms);
+            }
+            (-2, 21) => {
+                let (handle, _flags, name) = self.sound_param(&action.params, 0);
+                let volume = self.eval_param_number(&action.params, 1, scope).unwrap_or(0.0) as i32;
+                self.set_sample_volume(handle, &name, volume);
+            }
+            (-2, 23) => {
+                let (handle, _flags, name) = self.sound_param(&action.params, 0);
+                let pan = self.eval_param_number(&action.params, 1, scope).unwrap_or(0.0) as i32;
+                self.set_sample_pan(handle, &name, pan);
+            }
+            (-2, 32) => {
+                let slot = self.eval_param_number(&action.params, 0, scope).unwrap_or(0.0) as i32;
+                let hz = self.eval_param_number(&action.params, 1, scope).unwrap_or(0.0) as i32;
+                self.set_channel_frequency(slot, hz);
+            }
+            (-2, 33) => {
+                let (handle, _flags, name) = self.sound_param(&action.params, 0);
+                let hz = self.eval_param_number(&action.params, 1, scope).unwrap_or(0.0) as i32;
+                self.set_sample_frequency(handle, &name, hz);
+            }
+            // PlaySample, PlayLoopingSample and StopSample name the sample
+            // only.
+            (-2, 0) | (-2, 4) => {
+                let (handle, _flags, name) = self.sound_param(&action.params, 0);
+                let loops = if action.num == 4 { -1 } else { 0 };
+                self.play_sound(handle, &name, loops);
+            }
+            (-2, 6) => {
+                let (handle, _flags, name) = self.sound_param(&action.params, 0);
                 if handle > 0 || !name.is_empty() {
                     self.stop_sound(handle, &name);
                 } else {
                     self.stop_all_sounds();
                 }
             }
-            (-2, 15) => self.stop_all_sounds(),
-            // Other sound actions need channel, volume or frequency state that
-            // the engine does not model yet.
+            // Music, pause and file actions need the mixer that is not
+            // written yet; they are reported instead of guessed.
             (-2, _) => {}
             // Window title (Window Control object).
             (36, 98) => {}
@@ -1006,42 +1121,135 @@ impl<'a> Runtime<'a> {
         if items.is_empty() {
             return Ok(0.0);
         }
-        if items.len() == 1 {
-            return self.eval_item(&items[0], scope);
+        let mut pos = 0usize;
+        self.eval_expr(items, &mut pos, scope, 0)
+    }
+
+    /// Operator precedence from the Fusion expression editor: `+ -`, then
+    /// `* / mod`, then `^`. An operator item is `object_type 0`; every other
+    /// item is an operand. Zero means "not an operator".
+    fn operator_precedence(num: i16) -> u8 {
+        match num {
+            2 | 4 => 1,
+            6 | 8 | 10 => 2,
+            12 => 3,
+            _ => 0,
         }
-        // Left-to-right with the Fusion operator items (object_type 0).
-        let mut acc = self.eval_item(&items[0], scope)?;
-        let mut i = 1;
-        while i < items.len() {
-            let op = items[i].num;
-            let rhs = match items.get(i + 1) {
-                Some(e) => self.eval_item(e, scope)?,
-                None => return Err(OpKey { object_type: 0, num: op }),
-            };
-            acc = match op {
-                2 => acc + rhs,
-                4 => acc - rhs,
-                6 => acc * rhs,
+    }
+
+    /// One expression with precedence climbing, the way Anaconda's evaluater
+    /// does it. A closing parenthesis is left for the caller.
+    fn eval_expr(
+        &mut self,
+        items: &[Expr],
+        pos: &mut usize,
+        scope: &Scope,
+        min_precedence: u8,
+    ) -> Result<f64, OpKey> {
+        let mut lhs = self.eval_primary(items, pos, scope)?;
+        while let Some(item) = items.get(*pos) {
+            if item.object_type == -1 && item.num == -2 {
+                break;
+            }
+            if item.object_type != 0 {
+                break;
+            }
+            let precedence = Self::operator_precedence(item.num);
+            if precedence == 0 || precedence < min_precedence {
+                break;
+            }
+            let op = item.num;
+            *pos += 1;
+            let rhs = self.eval_expr(items, pos, scope, precedence + 1)?;
+            lhs = match op {
+                2 => lhs + rhs,
+                4 => lhs - rhs,
+                6 => lhs * rhs,
                 8 => {
                     if rhs == 0.0 {
                         0.0
                     } else {
-                        acc / rhs
+                        lhs / rhs
                     }
                 }
                 10 => {
                     if rhs == 0.0 {
                         0.0
                     } else {
-                        acc % rhs
+                        lhs % rhs
                     }
                 }
-                12 => pow(acc, rhs),
+                12 => pow(lhs, rhs),
                 _ => return Err(OpKey { object_type: 0, num: op }),
             };
-            i += 2;
         }
-        Ok(acc)
+        Ok(lhs)
+    }
+
+    fn eval_primary(
+        &mut self,
+        items: &[Expr],
+        pos: &mut usize,
+        scope: &Scope,
+    ) -> Result<f64, OpKey> {
+        let Some(item) = items.get(*pos).cloned() else {
+            return Ok(0.0);
+        };
+        *pos += 1;
+        if item.object_type != -1 {
+            return self.eval_item(&item, scope);
+        }
+        // System expressions that take an argument. Anaconda's player reads the
+        // argument with `next_argument()`, which is a nested expression that
+        // ends at the closing parenthesis.
+        match item.num {
+            10 => {
+                let arg = self.eval_expr(items, pos, scope, 0)?;
+                Self::skip_close(items, pos);
+                Ok(sin_degrees(arg))
+            }
+            11 => {
+                let arg = self.eval_expr(items, pos, scope, 0)?;
+                Self::skip_close(items, pos);
+                Ok(cos_degrees(arg))
+            }
+            1 => {
+                let arg = self.eval_expr(items, pos, scope, 0)?;
+                Self::skip_close(items, pos);
+                Ok(f64::from(self.random_below(arg)))
+            }
+            // Opening parenthesis: the group ends at its closing parenthesis.
+            -1 => {
+                let value = self.eval_expr(items, pos, scope, 0)?;
+                Self::skip_close(items, pos);
+                Ok(value)
+            }
+            _ => self.eval_item(&item, scope),
+        }
+    }
+
+    fn skip_close(items: &[Expr], pos: &mut usize) {
+        if let Some(item) = items.get(*pos) {
+            if item.object_type == -1 && item.num == -2 {
+                *pos += 1;
+            }
+        }
+    }
+
+    /// Fusion's Random(n): an integer from 0 to n-1. Clickteam's runtime uses
+    /// the C library generator; this keeps the MSVC linear congruential
+    /// sequence, so the range is right even when the seed differs from the PC.
+    fn random_below(&mut self, n: f64) -> u32 {
+        self.rand_state = self
+            .rand_state
+            .wrapping_mul(214_013)
+            .wrapping_add(2_531_011);
+        let r = (self.rand_state >> 16) & 0x7FFF;
+        if n <= 1.0 {
+            0
+        } else {
+            r % (n as u32)
+        }
     }
 
     fn eval_item(&mut self, item: &Expr, scope: &Scope) -> Result<f64, OpKey> {
@@ -1481,6 +1689,8 @@ pub const IMPLEMENTED_CONDITIONS: &[(i16, i16)] = &[
     (2, -14),
     (2, -4),
     (7, -81),
+    (-2, -1),
+    (-2, -8),
 ];
 
 pub const IMPLEMENTED_ACTIONS: &[(i16, i16)] = &[
@@ -1510,4 +1720,18 @@ pub const IMPLEMENTED_ACTIONS: &[(i16, i16)] = &[
     (7, 80),
     (7, 81),
     (7, 82),
+    (-2, 0),
+    (-2, 1),
+    (-2, 4),
+    (-2, 6),
+    (-2, 11),
+    (-2, 12),
+    (-2, 15),
+    (-2, 17),
+    (-2, 18),
+    (-2, 19),
+    (-2, 21),
+    (-2, 23),
+    (-2, 32),
+    (-2, 33),
 ];

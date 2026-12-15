@@ -17,7 +17,7 @@ and risk. A high impact with a low effort goes first.
 | Rank | Work | Impact | Effort | Main reason |
 |---:|---|---:|---:|---|
 | 1 | Counter digits, then Text Blitter | 5 | 4 | The menu and all dialogue are text. `33/80` has 615 uses, `33/3` 500 and `33/66` 391. Counters add 69 more objects. |
-| 2 | Audio: OGG decode, mixer, channels | 4 | 5 | The Theater Intro has no exit without sound. The nights also lose their timing and scares. |
+| 2 | Audio: OGG decode, mixer, channels (decode, mixer and channels are written; the hardware check is open) | 4 | 5 | The Theater Intro has no exit without sound. The nights also lose their timing and scares. |
 | 3 | `kcini` save file persistence | 3 | 2 | Menu routes and unlocks already read values in memory. They are lost on exit. |
 | 4 | Movement, Layer, Platform and Box2D | 3 | 4 | Needed by the night frames and minigames. Smaller reach than text or audio. |
 | 5 | Night parity pass | 5 | 5 | Do this after text, audio and movement. Compare every night frame at fixed ticks. |
