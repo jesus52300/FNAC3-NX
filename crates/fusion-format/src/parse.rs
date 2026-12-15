@@ -1490,7 +1490,7 @@ impl GameBuilder {
                 if r.pos() + 2 <= body_end {
                     let _list = r.i16()?;
                     if (num == 16 || num == 19) && r.pos() + 2 <= body_end {
-                        let _ = r.i16();
+                        expr.index = Some(r.i16()?);
                     }
                 }
             }
@@ -1501,8 +1501,12 @@ impl GameBuilder {
                 expr.raw = r.at()[consumed..body_end].to_vec();
             }
             // Alterable value/string expressions carry their index in the
-            // last two payload bytes. Keep it so the runtime can read it.
-            if (object_type != -1 && (num == 16 || num == 19)) && expr.raw.len() >= 2 {
+            // payload. Keep it so the runtime can read it.
+            if expr.index.is_none()
+                && object_type != -1
+                && (num == 16 || num == 19)
+                && expr.raw.len() >= 2
+            {
                 let n = expr.raw.len();
                 expr.index = Some(i16::from_le_bytes([expr.raw[n - 2], expr.raw[n - 1]]));
             }

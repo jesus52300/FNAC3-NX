@@ -108,6 +108,18 @@ fn compare(a: f64, b: f64, op: i16) -> bool {
     }
 }
 
+fn compare_text(a: &str, b: &str, op: i16) -> bool {
+    match op {
+        CMP_EQUAL => a == b,
+        CMP_DIFFERENT => a != b,
+        CMP_LOWER_OR_EQUAL => a <= b,
+        CMP_LOWER => a < b,
+        CMP_GREATER_OR_EQUAL => a >= b,
+        CMP_GREATER => a > b,
+        _ => false,
+    }
+}
+
 /// Picked instances for one event. `map` holds one list per object handle
 /// (Fusion's `object_info`). An object that no condition touched is not in the
 /// map and resolves to all of its instances, which is Fusion's default.
@@ -288,9 +300,24 @@ impl<'a> Runtime<'a> {
             (-1, -7) => true,
             (-1, -1) => true,
             (-1, -3) => {
-                let a = self.eval_param_number(&cond.params, 0, scope)?;
-                let (op, b) = self.eval_compare(&cond.params, 1, scope)?;
-                compare(a, b, op)
+                let p0 = cond.params.get(0).ok_or(key)?;
+                let p1 = cond.params.get(1).ok_or(key)?;
+                let text_compare = self.param_is_string(p0) || self.param_is_string(p1);
+                if text_compare {
+                    let op = p1
+                        .expr
+                        .as_ref()
+                        .map(|e| e.comparison)
+                        .or_else(|| p0.expr.as_ref().map(|e| e.comparison))
+                        .unwrap_or(CMP_EQUAL);
+                    let a = self.eval_param_as_string(&cond.params, 0, scope);
+                    let b = self.eval_param_as_string(&cond.params, 1, scope);
+                    compare_text(&a, &b, op)
+                } else {
+                    let a = self.eval_param_number(&cond.params, 0, scope)?;
+                    let (op, b) = self.eval_compare(&cond.params, 1, scope)?;
+                    compare(a, b, op)
+                }
             }
             // Fixed global comparisons: the operator is in the condition
             // number, not in the parameter.
@@ -314,7 +341,7 @@ impl<'a> Runtime<'a> {
                 let name = self.param_text(&cond.params, 0).unwrap_or_default();
                 self.loop_name.as_deref() == Some(name.as_str())
             }
-            (2, -42) | (2, -27) => {
+            (2, -42) | (2, -27) | (33, -42) => {
                 let info = cond.object_info;
                 let index = self.param_index(&cond.params, 0).ok_or(key)?;
                 let (op, b) = self.eval_compare(&cond.params, 1, scope)?;
@@ -330,6 +357,34 @@ impl<'a> Runtime<'a> {
                     let all = scope.resolve(self, info);
                     let keep_set = keep.clone();
                     keep = all.into_iter().filter(|h| !keep_set.contains(h)).collect();
+                }
+                let any = !keep.is_empty();
+                scope.restrict(self, info, &keep);
+                any
+            }
+            // Text Blitter alterable string comparison: parameter 0 is the
+            // string index, parameter 1 holds the operator and text.
+            (33, -36) => {
+                let info = cond.object_info;
+                let index = self.param_index(&cond.params, 0).ok_or(key)?.max(0) as usize;
+                let op = cond
+                    .params
+                    .get(1)
+                    .and_then(|p| p.expr.as_ref())
+                    .map(|e| e.comparison)
+                    .unwrap_or(CMP_EQUAL);
+                let b = self.eval_param_as_string(&cond.params, 1, scope);
+                let cands = scope.resolve(self, info);
+                let mut keep = Vec::new();
+                for h in cands {
+                    let v = self
+                        .instance(h)
+                        .and_then(|i| i.strings.get(index))
+                        .cloned()
+                        .unwrap_or_default();
+                    if compare_text(&v, &b, op) {
+                        keep.push(h);
+                    }
                 }
                 let any = !keep.is_empty();
                 scope.restrict(self, info, &keep);
@@ -599,7 +654,7 @@ impl<'a> Runtime<'a> {
                 return Err(missing(key));
             }
         };
-        Ok(if negate && !matches!((cond.object_type, cond.num), (2, -42) | (2, -27)) {
+        Ok(if negate && !matches!((cond.object_type, cond.num), (2, -42) | (2, -27) | (33, -42)) {
             !result
         } else {
             result
@@ -635,7 +690,7 @@ impl<'a> Runtime<'a> {
         let info = action.object_info;
         let targets = scope.resolve(self, info);
         match (action.object_type, action.num) {
-            (2, 31) | (2, 32) | (2, 33) => {
+            (2, 31) | (2, 32) | (2, 33) | (33, 31) | (33, 32) | (33, 33) => {
                 let Ok(index) = self.param_index(&action.params, 0).ok_or(key) else {
                     return;
                 };
@@ -653,7 +708,7 @@ impl<'a> Runtime<'a> {
                     self.set_alterable(h, index, new);
                 }
             }
-            (2, 65) => {
+            (2, 65) | (33, 65) => {
                 let Ok(value) = self.eval_param_number(&action.params, 0, scope) else {
                     return;
                 };
@@ -696,6 +751,45 @@ impl<'a> Runtime<'a> {
                         inst.height = (ih * sy) as i32;
                         inst.offset_x = (iox * sx) as i32;
                         inst.offset_y = (ioy * sy) as i32;
+                    }
+                }
+            }
+            // Text Blitter: 49 sets alterable string (text input buffer),
+            // 2/3 SetX/SetY and 1 SetPosition from a position block.
+            (33, 49) => {
+                let Some(index) = self.param_index(&action.params, 0) else {
+                    return;
+                };
+                let value = self.param_text_eval(&action.params, 1, scope).unwrap_or_default();
+                for h in targets {
+                    self.set_string(h, index, value.clone());
+                }
+            }
+            (33, 1) => {
+                let Some(ints) = self.param_ints(&action.params, 0) else {
+                    return;
+                };
+                let x = ints.get(2).copied().unwrap_or(0);
+                let y = ints.get(3).copied().unwrap_or(0);
+                for h in targets {
+                    if let Some(i) = self.instance_mut(h) {
+                        i.x = x;
+                        i.y = y;
+                    }
+                }
+            }
+            (33, 2) | (33, 3) => {
+                let Ok(value) = self.eval_param_number(&action.params, 0, scope) else {
+                    return;
+                };
+                let v = value as i32;
+                for h in targets {
+                    if let Some(i) = self.instance_mut(h) {
+                        if action.num == 2 {
+                            i.x = v;
+                        } else {
+                            i.y = v;
+                        }
                     }
                 }
             }
@@ -1227,6 +1321,13 @@ impl<'a> Runtime<'a> {
                 Self::skip_close(items, pos);
                 Ok(f64::from(self.random_below(arg)))
             }
+            // StringLength(string): a text argument, returns its length.
+            22 => {
+                let mut text = String::new();
+                self.eval_string_until(items, pos, scope, &mut text, false);
+                Self::skip_close(items, pos);
+                Ok(text.chars().count() as f64)
+            }
             // Opening parenthesis: the group ends at its closing parenthesis.
             -1 => {
                 let value = self.eval_expr(items, pos, scope, 0)?;
@@ -1425,7 +1526,7 @@ impl<'a> Runtime<'a> {
     /// Number to text the way Fusion's Str$ does: whole numbers have no
     /// decimal part.
     fn str_number(v: f64) -> String {
-        if v.is_finite() && v == v.trunc() && v.abs() < 1e15 {
+        if v.is_finite() && v.abs() < 1e15 && v == (v as i64) as f64 {
             alloc::format!("{}", v as i64)
         } else {
             alloc::format!("{}", v)
@@ -1445,7 +1546,7 @@ impl<'a> Runtime<'a> {
         let expr = p.expr.as_ref()?;
         let mut out = String::new();
         let mut pos = 0usize;
-        self.eval_string_items(&expr.items, &mut pos, scope, &mut out, false);
+        self.eval_string_until(&expr.items, &mut pos, scope, &mut out, false);
         Some(out)
     }
 
@@ -1454,13 +1555,75 @@ impl<'a> Runtime<'a> {
         self.eval_param_string(p, scope)
     }
 
-    fn eval_string_items(
+    /// True when the top-level value of this expression is text. Numeric
+    /// expressions that take text arguments, such as StringLength, stay
+    /// numeric; the first operand decides the type, as in Fusion.
+    fn expr_is_string(items: &[Expr]) -> bool {
+        for item in items {
+            if item.object_type == -1 && item.num == -1 {
+                continue;
+            }
+            return matches!(
+                (item.object_type, item.num),
+                (-1, 3)
+                    | (-1, 4)
+                    | (-1, 19)
+                    | (-1, 20)
+                    | (-1, 21)
+                    | (-1, 47)
+                    | (2, 19)
+                    | (2, 31)
+                    | (33, 19)
+                    | (33, 80)
+            );
+        }
+        false
+    }
+
+    fn param_is_string(&self, p: &Param) -> bool {
+        if p.text.is_some() {
+            return true;
+        }
+        p.expr
+            .as_ref()
+            .map(|e| Self::expr_is_string(&e.items))
+            .unwrap_or(false)
+    }
+
+    fn eval_param_as_string(&mut self, params: &[Param], index: usize, scope: &Scope) -> String {
+        let Some(p) = params.get(index) else {
+            return String::new();
+        };
+        if self.param_is_string(p) {
+            self.eval_param_string(p, scope).unwrap_or_default()
+        } else {
+            match self.eval_param_number(params, index, scope) {
+                Ok(v) => Self::str_number(v),
+                Err(_) => String::new(),
+            }
+        }
+    }
+
+    fn consume_comma(items: &[Expr], pos: &mut usize) -> bool {
+        if let Some(item) = items.get(*pos) {
+            if item.object_type == -1 && item.num == -3 {
+                *pos += 1;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Text expression evaluator. It stops at an EndParenthesis always, and at
+    /// a Virgule (the comma between function arguments) when `stop_at_comma`.
+    /// The stop token stays in place for the caller to consume.
+    fn eval_string_until(
         &mut self,
         items: &[Expr],
         pos: &mut usize,
         scope: &Scope,
         out: &mut String,
-        stop_at_close: bool,
+        stop_at_comma: bool,
     ) {
         while let Some(item) = items.get(*pos).cloned() {
             let key = OpKey { object_type: item.object_type, num: item.num };
@@ -1468,15 +1631,12 @@ impl<'a> Runtime<'a> {
                 (0, 2) => {
                     *pos += 1;
                 }
-                (-1, -3) => {
+                (-1, -2) => return,
+                (-1, -3) if stop_at_comma => return,
+                (-1, -1) => {
                     *pos += 1;
-                    self.eval_string_items(items, pos, scope, out, true);
-                }
-                (-1, -2) => {
-                    *pos += 1;
-                    if stop_at_close {
-                        return;
-                    }
+                    self.eval_string_until(items, pos, scope, out, false);
+                    Self::skip_close(items, pos);
                 }
                 (-1, 3) => {
                     *pos += 1;
@@ -1496,11 +1656,101 @@ impl<'a> Runtime<'a> {
                     }
                     Self::skip_close(items, pos);
                 }
-                (33, 19) => {
+                (-1, 19) | (-1, 20) => {
                     *pos += 1;
-                    let handle = item.handle.unwrap_or(0) as u16;
-                    if let Some(inst) = self.instance(handle) {
-                        out.push_str(&inst.text);
+                    let mut text = String::new();
+                    self.eval_string_until(items, pos, scope, &mut text, true);
+                    let mut index = 0i32;
+                    if Self::consume_comma(items, pos) {
+                        match self.eval_expr(items, pos, scope, 0) {
+                            Ok(v) => index = v as i32,
+                            Err(k) => self.note_missing_expression(k),
+                        }
+                    }
+                    Self::skip_close(items, pos);
+                    let chars: Vec<char> = text.chars().collect();
+                    let len = chars.len();
+                    if item.num == 19 {
+                        let end = if index < 0 {
+                            (len as i32 + index).max(0) as usize
+                        } else {
+                            (index as usize).min(len)
+                        };
+                        for c in &chars[..end] {
+                            out.push(*c);
+                        }
+                    } else {
+                        let start = if index >= 0 {
+                            len.saturating_sub(index as usize)
+                        } else {
+                            ((-index) as usize).min(len)
+                        };
+                        for c in &chars[start..] {
+                            out.push(*c);
+                        }
+                    }
+                }
+                (-1, 21) => {
+                    *pos += 1;
+                    let mut text = String::new();
+                    self.eval_string_until(items, pos, scope, &mut text, true);
+                    let mut index = 0i32;
+                    let mut count = 0i32;
+                    if Self::consume_comma(items, pos) {
+                        match self.eval_expr(items, pos, scope, 0) {
+                            Ok(v) => index = v as i32,
+                            Err(k) => self.note_missing_expression(k),
+                        }
+                    }
+                    if Self::consume_comma(items, pos) {
+                        match self.eval_expr(items, pos, scope, 0) {
+                            Ok(v) => count = v as i32,
+                            Err(k) => self.note_missing_expression(k),
+                        }
+                    }
+                    Self::skip_close(items, pos);
+                    let chars: Vec<char> = text.chars().collect();
+                    let len = chars.len();
+                    let start = if index < 0 {
+                        (len as i32 + index).clamp(0, len as i32) as usize
+                    } else {
+                        (index as usize).min(len)
+                    };
+                    let stop_raw = index.saturating_add(count);
+                    let stop = if stop_raw < 0 {
+                        (len as i32 + stop_raw).max(0) as usize
+                    } else {
+                        (stop_raw as usize).min(len)
+                    };
+                    if stop > start {
+                        for c in &chars[start..stop] {
+                            out.push(*c);
+                        }
+                    }
+                }
+                (-1, 22) => {
+                    *pos += 1;
+                    let mut text = String::new();
+                    self.eval_string_until(items, pos, scope, &mut text, false);
+                    Self::skip_close(items, pos);
+                    out.push_str(&Self::str_number(text.chars().count() as f64));
+                }
+                (33, 19) | (33, 80) => {
+                    *pos += 1;
+                    let info = item.handle.unwrap_or(0) as u16;
+                    let target = match scope.picked(info) {
+                        Some(list) => list.first().copied(),
+                        None => self.instances_of(info).first().copied(),
+                    };
+                    if let Some(inst) = target.and_then(|t| self.instance(t)) {
+                        if item.num == 19 {
+                            let index = item.index.unwrap_or(0).max(0) as usize;
+                            if let Some(s) = inst.strings.get(index) {
+                                out.push_str(s);
+                            }
+                        } else {
+                            out.push_str(&inst.text);
+                        }
                     }
                 }
                 (2, 19) => {
@@ -1514,6 +1764,26 @@ impl<'a> Runtime<'a> {
                     if let Some(t) = target
                         .and_then(|t| self.instance(t))
                         .and_then(|i| i.strings.get(index))
+                    {
+                        out.push_str(t);
+                    }
+                }
+                (2, 31) => {
+                    *pos += 1;
+                    let mut index = 0i32;
+                    match self.eval_expr(items, pos, scope, 0) {
+                        Ok(v) => index = v as i32,
+                        Err(k) => self.note_missing_expression(k),
+                    }
+                    Self::skip_close(items, pos);
+                    let h = item.handle.unwrap_or(item.object_type as i16) as u16;
+                    let target = match scope.picked(h) {
+                        Some(list) => list.first().copied(),
+                        None => self.instances_of(h).first().copied(),
+                    };
+                    if let Some(t) = target
+                        .and_then(|t| self.instance(t))
+                        .and_then(|i| i.strings.get(index.max(0) as usize))
                     {
                         out.push_str(t);
                     }
@@ -1603,9 +1873,10 @@ impl<'a> Runtime<'a> {
     fn set_alterable(&mut self, handle: u16, index: i32, value: i32) {
         if let Some(i) = self.instance_mut(handle) {
             let idx = index.max(0) as usize;
-            if idx < i.values.len() {
-                i.values[idx] = value;
+            if i.values.len() <= idx {
+                i.values.resize(idx + 1, 0);
             }
+            i.values[idx] = value;
         }
     }
 
@@ -1632,9 +1903,10 @@ impl<'a> Runtime<'a> {
     fn set_string(&mut self, handle: u16, index: i32, text: String) {
         if let Some(i) = self.instance_mut(handle) {
             let idx = index.max(0) as usize;
-            if idx < i.strings.len() {
-                i.strings[idx] = text;
+            if i.strings.len() <= idx {
+                i.strings.resize(idx + 1, String::new());
             }
+            i.strings[idx] = text;
         }
     }
 

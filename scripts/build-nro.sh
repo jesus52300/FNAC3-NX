@@ -116,4 +116,10 @@ echo "rust: $RUSTLIB"
 
 mkdir -p "$ROOT/dist"
 cp "$ROOT/nro/fnac3recomp.nro" "$ROOT/dist/fnac3recomp.nro"
+# The runtime reads game.fnac from the SD card. A new NRO with an old
+# game.fnac uses wrong expression indexes, so keep the pair together.
+if [ -f "$ROOT/work/game.fnac" ]; then
+    mkdir -p "$ROOT/dist/sd/switch/fnac3"
+    cp "$ROOT/work/game.fnac" "$ROOT/dist/sd/switch/fnac3/game.fnac"
+fi
 echo "built: $ROOT/dist/fnac3recomp.nro"

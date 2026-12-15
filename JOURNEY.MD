@@ -4,6 +4,64 @@ Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`).
 
+## 2026-12-15 — Hardware run of 1215d: the SD card still had the old game.fnac
+
+Hardware log on `FNAC3 1215d`: the Menu draws, `New Game` still gives a black
+screen, and the rat bursts too fast in the Menu. The log showed `frame 59`
+with `sprites 10` at ticks 1800 and 2400, the same as the old build. The NRO
+was new, but `game.fnac` on the SD card was from 13 December.
+
+The index fix and the new text expressions live in `game.fnac`, not in the
+NRO. With the old pack, every alterable value read index 0. The Menu rat
+timer reads value 6, so it read value 0 instead and reset the rat burst every
+21 ticks. That explains both the fast rat with jumping eyes and the missing
+riddle text.
+
+- Copied the new `work/game.fnac` (3,287,238 bytes, MD5
+  `6b2c21994e4b932fac22a70af45dc0d9`) to
+  `dist/sd/switch/fnac3/game.fnac`.
+- `scripts/build-nro.sh` now copies `work/game.fnac` into
+  `dist/sd/switch/fnac3/` on every build, so the NRO and the pack stay together.
+- Headless check with the new pack: frame 59 sets blitter 734 to `you made it`
+  and draws 21 sprites; the Menu rat holds its idle pose between bursts.
+- Text Blitter riddle ops added: `33/-42` compare value, `33/-36` compare
+  string, `33/31`/`33/32`/`33/33` set/add/subtract value, `33/49` set string,
+  `33/65` alpha, `33/1` position, `33/2` X and `33/3` Y. `33/19` now reads
+  the alterable string buffer and `33/80` reads the visible text.
+- Headless frame 59 with the new pack: 0 unimplemented conditions, expressions
+  and actions.
+- New build `dist/sd/switch/fnac3/fnac3recomp.nro` (671,800 bytes, MD5
+  `609c1614a5b13b6d430c73274510bbe0`) and `game.fnac` copied to `dist/sd`.
+- Not checked yet: hardware run with the new `game.fnac` on the card.
+
+## 2026-12-15 — Riddle text: string expressions and the index fix
+
+`New Game` reached frame 59 (`riddle`), but the screen stayed black and the
+frame log reported 10 sprites. The text blitters set no text, so no glyphs
+drew. Three faults:
+
+- The expression parser read the index of alterable value/string expressions
+  (`2/16`, `2/19`) and then threw it away. Every such expression read index 0,
+  so the dialogue condition and the typewriter read the wrong values. The
+  index is now stored on the item.
+- System string functions `-1/19` Left$, `-1/20` Right$, `-1/21` Mid$ and
+  `-1/22` StringLength are implemented, with Fusion's comma and closing
+  parenthesis tokens. `StringLength` works in number expressions and the
+  others work in text expressions. `2/31` AlterableStringIndex now reads its
+  numeric index argument.
+- `-1/-3` (compare two general values) now compares as text when the first
+  operand is text. The Text Blitter text getter is wired for both `33/19` and
+  `33/80` (the extension uses the same number for its get-text expression as
+  its set-text action).
+
+Headless run of frame 59 for 1200 ticks now sets blitter 734 to `you made it`
+and draws 11 glyph sprites. The remaining reported gaps in frame 59 are
+condition `33/-42` and action `33/1`; other Text Blitter actions (`33/49`,
+`33/3`, `33/66`) are still not implemented.
+
+- `dist/sd/switch/fnac3/fnac3recomp.nro`, title `FNAC3 1215d`.
+- Not checked: no hardware run of this build yet.
+
 ## 2026-12-15 — Sound: three mixer faults fixed; frame changes now log
 
 Hardware report on `FNAC3 1215b`: the Menu shows, but the music crackles, and
