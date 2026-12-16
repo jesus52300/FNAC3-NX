@@ -4,6 +4,37 @@ Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`).
 
+## 2026-12-16 — Timer, draw order, global add and string compare
+
+A batch of missing opcodes from the audit is implemented:
+
+- `-4/0` SetTimer: the Timer object value is now `frame_time_ms - timer_base_ms`
+  (reset to 0 at frame start). SetTimer sets the base so the timer reads the
+  given value. `-4/-1`, `-4/-2`, `-4/-7` and `-4/-8` compare that value
+  (19 uses, including Warning, New Game and the Deepscape frames).
+- `2/59` MoveBehind and `2/60` MoveInFront: set the instance draw order `z`
+  just below or above the object parameter's instances on the same layer
+  (20 + 18 uses; frame 13 puts the fish behind Bridge and in front of
+  Player Head).
+- `-1/31` AddGlobalValueInt: adds to a global value (5 uses).
+- `-1/15` StopLoop: sets a stop flag that ends the running `-1/14` StartLoop
+  iteration (2 uses, the DogCollision/SkeledogCollision loops in frame 17).
+- `2/-36` CompareAlterableString: same string-index/operator handling as the
+  Text Blitter condition `33/-36` (14 uses).
+- Object parameters (code 1) use bit 15 as a flag on collision tests and
+  draw-order actions (`ints[1]` is e.g. `0x8044` for object 68).
+  `param_object` now masks `0x7fff`, so `2/-4` and `2/-14` resolve the real
+  object (336 + 254 uses).
+- Headless check: frame 6 (`New Game`) now reports 0 missing conditions,
+  actions and expressions. Frames 13 and 17 no longer report `2/59`, `2/60`,
+  `-4/0`, `-1/15` or `-1/31`; frame 17 still reports `2/-23`, `2/-13`,
+  `35/*` and counter actions. `cargo build --release` passes.
+- `docs/OPCODES.md` and `PLAN.md` updated. `PACK_VERSION` stays 12, so
+  `game.fnac` is unchanged.
+- Rebuilt `dist/sd/switch/fnac3/fnac3recomp.nro` (696,376 bytes, MD5
+  `6074db9ceee855d063224a7bcc9053d4`), title `FNAC3 1216c`.
+- Not checked yet on Switch hardware.
+
 ## 2026-12-16 — Text Blitter colour action and RGB expression
 
 `33/66` (Set text colour) now sets the Text Blitter glyph colour. Every one

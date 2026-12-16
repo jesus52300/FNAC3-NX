@@ -47,7 +47,9 @@ and risk. A high impact with a low effort goes first.
 text, 615 uses), `33/129` (append), `33/66` (set text colour, 391 uses,
 through `RGB(r,g,b)`), `33/1`/`33/2`/`33/3` (position), `33/49` (alterable
 string), `33/65` (alpha) and the riddle's `33/-42`/`33/-36`/`33/31`..`33`
-checks. The remaining used `33/*` actions still do nothing: `33/27` (27),
+checks; Active string compare `2/-36`, MoveBehind `2/59`, MoveInFront
+`2/60`, SetTimer `-4/0`, AddGlobalValueInt `-1/31` and StopLoop `-1/15` are
+also handled. The remaining used `33/*` actions still do nothing: `33/27` (27),
 `33/132` (24), `33/26` (19), `33/130`/`131` (12 each), `33/24` and `33/111`.
 Their meanings are not in the Anaconda tables this project uses, so they stay
 unimplemented until a source documents them. Counter actions `7/26`, `7/27`,

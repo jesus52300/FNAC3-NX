@@ -90,14 +90,24 @@ decompiler turns them into `Frame::groups` and tags each event with its group
 path. Group header flag bit 0 means "deactivated at start". The runtime keeps
 one active flag per group and skips events inside a deactivated group.
 
+Timer object: `-4/0` SetTimer sets the value the Timer conditions compare
+(`frame_time_ms - timer_base_ms`, reset to 0 at frame start). `-4/-1` greater,
+`-4/-2` less, `-4/-7` equals and `-4/-8` every use that value.
+
+Object parameters (parameter code 1) carry a flag in bit 15 for some tests
+(collision, draw order). `param_object` masks it off, so
+`IsCollision/IsOverlapping 2/-4`/`2/-14` and the draw-order actions resolve
+the right object.
+
 Object type 7 (counter) draws its digits from the counter block: display type
 1 (numbers), digits `0..9`, `-`, `+`, `.`, `e`, and the zero-pad flag. Object
 type 33 (Text Blitter) draws its glyphs from the object's own glyph sheet,
 using `char_width`, `char_height`, the character map, the sheet offsets and the
 spacing fields.
 
-Still missing and reported at run time: backdrop overlap `2/-23`, compare
-alterable string `2/-36`, the animation direction mask `2/-8`, movement and
+Still missing and reported at run time: backdrop overlap `2/-23`, background
+collision `2/-13`, compare alterable string `2/-43`, the animation direction
+mask `2/-8`, movement and
 speed actions, the remaining Text Blitter actions (`33/26`, `33/27`,
 `33/24`, `33/111`, `33/130`..`33/132`), counter actions `7/26`, `7/27`,
 `7/60`, `7/64`, the music and pause sound actions, the `Layer` extension, the `kcini` save file

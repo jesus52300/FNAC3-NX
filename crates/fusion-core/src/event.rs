@@ -362,9 +362,9 @@ impl<'a> Runtime<'a> {
                 scope.restrict(self, info, &keep);
                 any
             }
-            // Text Blitter alterable string comparison: parameter 0 is the
-            // string index, parameter 1 holds the operator and text.
-            (33, -36) => {
+            // Alterable string comparison for Active and Text Blitter: parameter
+            // 0 is the string index, parameter 1 holds the operator and text.
+            (33, -36) | (2, -36) => {
                 let info = cond.object_info;
                 let index = self.param_index(&cond.params, 0).ok_or(key)?.max(0) as usize;
                 let op = cond
@@ -618,7 +618,7 @@ impl<'a> Runtime<'a> {
             }
             (-4, -2) => {
                 let ms = self.timer_param(&cond.params, scope)?;
-                self.frame_time_ms < ms
+                self.timer_value() < ms
             }
             (-4, -7) => {
                 let ms = self.timer_param(&cond.params, scope)?;
@@ -1026,6 +1026,37 @@ impl<'a> Runtime<'a> {
                     self.set_layer(h, layer);
                 }
             }
+            // MoveBehind / MoveInFront: draw the object just behind or in front
+            // of the instances of the object parameter, using the draw order (z)
+            // within the layer.
+            (2, 59) | (2, 60) => {
+                let Some(other) = self.param_object(&action.params, 0) else {
+                    return;
+                };
+                let others = self.instances_of(other);
+                for h in targets {
+                    let Some(layer) = self.instance(h).map(|i| i.layer) else {
+                        continue;
+                    };
+                    let mut zs = others
+                        .iter()
+                        .filter_map(|o| self.instance(*o))
+                        .filter(|o| o.layer == layer)
+                        .map(|o| o.z)
+                        .peekable();
+                    if zs.peek().is_none() {
+                        continue;
+                    }
+                    let z = if action.num == 60 {
+                        zs.max().unwrap_or(0) + 1
+                    } else {
+                        zs.min().unwrap_or(0) - 1
+                    };
+                    if let Some(i) = self.instance_mut(h) {
+                        i.z = z;
+                    }
+                }
+            }
             (7, 80) | (7, 81) | (7, 82) => {
                 let Ok(v) = self.eval_param_number(&action.params, 0, scope) else {
                     return;
@@ -1053,6 +1084,28 @@ impl<'a> Runtime<'a> {
                     if idx < self.globals.len() {
                         self.globals[idx] = value as i32;
                     }
+                }
+            }
+            // System: add to global value (index, value).
+            (-1, 31) => {
+                let Some(index) = self.param_index(&action.params, 0) else {
+                    return;
+                };
+                let Ok(value) = self.eval_param_number(&action.params, 1, scope) else {
+                    return;
+                };
+                if index >= 0 {
+                    let idx = index as usize;
+                    if idx < self.globals.len() {
+                        self.globals[idx] = self.globals[idx].wrapping_add(value as i32);
+                    }
+                }
+            }
+            // StopLoop "name": end the running fast loop of that name.
+            (-1, 15) => {
+                let name = self.param_text_eval(&action.params, 0, scope).unwrap_or_default();
+                if self.loop_name.as_deref() == Some(name.as_str()) {
+                    self.loop_stop = true;
                 }
             }
             // Ini object (kcini.mfx): 86 = set file, 80/93 = set current
@@ -1213,6 +1266,11 @@ impl<'a> Runtime<'a> {
                     .unwrap_or_default();
                 self.add_timer(name, delay);
             }
+            // SetTimer: set the value of the Timer object (in milliseconds).
+            (-4, 0) => {
+                let value = self.eval_param_number(&action.params, 0, scope).unwrap_or(0.0);
+                self.set_timer(value);
+            }
             (-1, 0) => {}
             // StartLoop "name", N: run the OnLoop events of that name N times.
             (-1, 14) => {
@@ -1224,13 +1282,15 @@ impl<'a> Runtime<'a> {
                     return;
                 }
                 self.loop_depth += 1;
+                self.loop_stop = false;
                 for i in 0..count {
                     self.loop_indices.insert(name.clone(), i as i32);
                     self.run_loop_events(&name);
-                    if self.quit || self.frame_jump.is_some() {
+                    if self.loop_stop || self.quit || self.frame_jump.is_some() {
                         break;
                     }
                 }
+                self.loop_stop = false;
                 self.loop_indices.remove(&name);
                 self.loop_depth -= 1;
             }
@@ -1953,12 +2013,14 @@ impl<'a> Runtime<'a> {
         (button, double)
     }
 
-    /// Object handle of a condition's object parameter.
+    /// Object handle of a condition's object parameter. The high bit (0x8000)
+    /// is a fusion flag on some parameters (for example collision tests), so
+    /// mask it off to get the object info.
     fn param_object(&self, params: &[Param], index: usize) -> Option<u16> {
         params
             .get(index)
             .and_then(|p| p.ints.get(1))
-            .map(|v| *v as u16)
+            .map(|v| (*v as u16) & 0x7fff)
     }
 
     fn global_number(&self, index: i32) -> f64 {
@@ -2173,6 +2235,7 @@ pub const IMPLEMENTED_CONDITIONS: &[(i16, i16)] = &[
     (-4, -8),
     (2, -42),
     (2, -27),
+    (2, -36),
     (2, -24),
     (2, -25),
     (2, -1),
@@ -2191,9 +2254,12 @@ pub const IMPLEMENTED_ACTIONS: &[(i16, i16)] = &[
     (-3, 5),
     (-3, 6),
     (-4, 1),
+    (-4, 0),
     (-1, 0),
     (-1, 6),
     (-1, 7),
+    (-1, 15),
+    (-1, 31),
     (2, 1),
     (2, 2),
     (2, 3),
@@ -2208,6 +2274,8 @@ pub const IMPLEMENTED_ACTIONS: &[(i16, i16)] = &[
     (2, 35),
     (2, 36),
     (2, 49),
+    (2, 59),
+    (2, 60),
     (2, 61),
     (2, 63),
     (2, 64),

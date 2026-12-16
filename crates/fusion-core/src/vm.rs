@@ -198,6 +198,9 @@ pub struct Runtime<'a> {
     pub timers: Vec<(String, f64)>,
     /// Milliseconds since the current frame started (Fusion's timer object).
     pub frame_time_ms: f64,
+    /// Offset of the timer object: the timer value is `frame_time_ms - timer_base_ms`.
+    /// "Set timer" sets it so the timer reads the given value from now on.
+    pub timer_base_ms: f64,
     /// Timer thresholds that fired in this frame: (condition num, ms, tick).
     pub timer_fired: Vec<(i16, f64, u64)>,
     /// "Every N ms" conditions: interval and next due time.
@@ -221,6 +224,8 @@ pub struct Runtime<'a> {
     pub loop_name: Option<String>,
     pub loop_indices: BTreeMap<String, i32>,
     pub loop_depth: u8,
+    /// Set by StopLoop to end the running fast loop.
+    pub loop_stop: bool,
     pub events_run: u64,
     pub conditions_evaluated: u64,
     pub time_ms: f64,
@@ -283,6 +288,7 @@ impl<'a> Runtime<'a> {
             mouse_right_pressed: false,
             timers: Vec::new(),
             frame_time_ms: 0.0,
+            timer_base_ms: 0.0,
             timer_fired: Vec::new(),
             timer_every: Vec::new(),
             timer_hit: Vec::new(),
@@ -296,6 +302,7 @@ impl<'a> Runtime<'a> {
             loop_name: None,
             loop_indices: BTreeMap::new(),
             loop_depth: 0,
+            loop_stop: false,
             events_run: 0,
             conditions_evaluated: 0,
             time_ms: 0.0,
@@ -319,6 +326,8 @@ impl<'a> Runtime<'a> {
         self.timers.clear();
         self.events_once.clear();
         self.frame_time_ms = 0.0;
+        self.timer_base_ms = 0.0;
+        self.loop_stop = false;
         self.timer_fired.clear();
         self.timer_every.clear();
         self.group_active.clear();
@@ -1318,6 +1327,16 @@ impl<'a> Runtime<'a> {
 
     /// True on the single tick when the frame timer reaches `ms`. Every event
     /// that checks the same threshold in that tick sees it.
+    /// Current value of Fusion's timer object.
+    pub fn timer_value(&self) -> f64 {
+        self.frame_time_ms - self.timer_base_ms
+    }
+
+    /// "Set timer": the timer object reads `value` from now on.
+    pub fn set_timer(&mut self, value: f64) {
+        self.timer_base_ms = self.frame_time_ms - value;
+    }
+
     pub fn timer_crossed(&mut self, num: i16, ms: f64) -> bool {
         let tick = self.ticks;
         if self
@@ -1330,7 +1349,7 @@ impl<'a> Runtime<'a> {
         if self.timer_fired.iter().any(|(n, t, _)| *n == num && *t == ms) {
             return false;
         }
-        if self.frame_time_ms >= ms {
+        if self.timer_value() >= ms {
             self.timer_fired.push((num, ms, tick));
             true
         } else {
@@ -1343,7 +1362,7 @@ impl<'a> Runtime<'a> {
         if ms <= 0.0 {
             return false;
         }
-        let now = self.frame_time_ms;
+        let now = self.timer_value();
         let due = match self.timer_every.iter().find(|(n, _)| *n == ms) {
             Some(e) => e.1,
             None => {
