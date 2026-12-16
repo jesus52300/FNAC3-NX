@@ -26,6 +26,35 @@ fn starts_visible(def: Option<&ObjectDef>) -> bool {
     }
 }
 
+/// State of one `Platform.mfx` object (`object_type 35`).
+#[derive(Debug, Clone, Default)]
+pub struct PlatformState {
+    pub target: Option<u16>,
+    pub max_xv: f64,
+    pub max_yv: f64,
+    pub x_accel: f64,
+    pub x_decel: f64,
+    pub gravity: f64,
+    pub jump_strength: f64,
+    pub jump_hold_height: f64,
+    pub step_up: f64,
+    pub slope_correction: f64,
+    pub through_collision_top: bool,
+    pub jump_through: bool,
+    pub x_velocity: f64,
+    pub y_velocity: f64,
+    pub add_x_velocity: f64,
+    pub add_y_velocity: f64,
+    pub x_move_count: f64,
+    pub y_move_count: f64,
+    pub left: bool,
+    pub right: bool,
+    pub paused: bool,
+    pub on_ground: bool,
+    pub obstacle_collision: bool,
+    pub platform_collision: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct ObjectInstance {
     pub handle: u16,
@@ -82,6 +111,8 @@ pub struct ObjectInstance {
     pub effect_id: u32,
     /// Current shader effect parameter values, changed by 2/64.
     pub effect_params: Vec<u32>,
+    /// Platform.mfx state for object type 35.
+    pub platform: Option<PlatformState>,
 }
 
 /// One sprite for the renderer. `image` is an image bank index.
@@ -243,6 +274,14 @@ pub struct Runtime<'a> {
     ticks: u64,
     /// State of the generator behind the system expression Random (`-1/1`).
     pub rand_state: u32,
+    /// Object handles referenced with the global-object bit (0x8000) in events.
+    global_handles: Vec<u16>,
+    /// Default placements of global objects, from the first frame that places them.
+    global_templates: Vec<(u16, u16, i32, i32, i16)>,
+    /// Last trigger time per event for the RestrictFor condition (-1/-4).
+    pub restrict_last: BTreeMap<u64, f64>,
+    /// While a Platform collision test fires its events: (platform instance, cond num).
+    pub platform_test: Option<(u16, i16)>,
 }
 
 impl<'a> Runtime<'a> {
@@ -263,6 +302,7 @@ impl<'a> Runtime<'a> {
         let mut keys_down = [false; 256];
         keys_down[0] = false;
         let (value_counts, string_counts) = scan_alterable_counts(game);
+        let (global_handles, global_templates) = scan_globals(game);
         Self {
             game,
             frame_index: 0,
@@ -312,6 +352,10 @@ impl<'a> Runtime<'a> {
             image_by_handle,
             ticks: 0,
             rand_state: 1,
+            global_handles,
+            global_templates,
+            restrict_last: BTreeMap::new(),
+            platform_test: None,
         }
     }
 
@@ -322,6 +366,10 @@ impl<'a> Runtime<'a> {
     /// Build the object list for the current frame from the frame's placed
     /// instances and each object definition's defaults.
     pub fn start_frame(&mut self) {
+        self.start_frame_with(Vec::new());
+    }
+
+    fn start_frame_with(&mut self, carried_globals: Vec<ObjectInstance>) {
         self.instances.clear();
         self.timers.clear();
         self.events_once.clear();
@@ -332,6 +380,8 @@ impl<'a> Runtime<'a> {
         self.timer_every.clear();
         self.group_active.clear();
         self.default_layers.clear();
+        self.restrict_last.clear();
+        self.platform_test = None;
         self.ticks = 0;
         let Some(frame) = self.frame() else { return };
         for inst in &frame.instances {
@@ -341,6 +391,11 @@ impl<'a> Runtime<'a> {
             // Bit 0 of the group header flags means "deactivated at start".
             self.group_active.insert(g.id, g.flags & 1 == 0);
         }
+        let carried_infos: Vec<u16> = carried_globals
+            .iter()
+            .map(|i| i.object_info)
+            .collect();
+        let mut built: Vec<ObjectInstance> = Vec::new();
         for inst in &frame.instances {
             let def = self.object_def(inst.object_info);
             // Fusion can place an object in the frame editor without creating
@@ -351,80 +406,155 @@ impl<'a> Runtime<'a> {
             {
                 continue;
             }
-            let (image, off_x, off_y, width, height) = def
-                .map(|d| self.initial_image(d))
-                .unwrap_or((0, 0, 0, 0, 0));
-            let value_count = self
-                .value_counts
-                .get(&inst.object_info)
-                .copied()
-                .unwrap_or(0)
-                .max(def.map(|d| d.values.len()).unwrap_or(0));
-            let string_count = self
-                .string_counts
-                .get(&inst.object_info)
-                .copied()
-                .unwrap_or(0)
-                .max(def.map(|d| d.strings.len()).unwrap_or(0));
-            let mut values = def.map(|d| d.values.clone()).unwrap_or_default();
-            values.resize(value_count, 0);
-            let mut strings = def.map(|d| d.strings.clone()).unwrap_or_default();
-            strings.resize(string_count, String::new());
-            let start_anim = def
-                .and_then(|d| d.animations.first())
-                .map(|a| a.index)
-                .unwrap_or(0);
-            self.instances.push(ObjectInstance {
-                handle: inst.handle,
-                object_info: inst.object_info,
-                x: inst.x,
-                y: inst.y,
-                layer: inst.layer,
-                visible: starts_visible(def),
-                animation: start_anim,
-                direction: 0,
-                frame: 0,
-                image,
-                values,
-                strings,
-                flags: 0,
-                counter: def.and_then(|d| d.counter.as_ref()).map(|c| c.initial).unwrap_or(0),
-                text: def
-                    .and_then(|d| d.text_blitter.as_ref())
-                    .map(|t| t.text.clone())
-                    .unwrap_or_default(),
-                text_color: def.map(|d| d.ink_rgb).unwrap_or([255, 255, 255]),
-                // Fusion's alpha coefficient: 0 is opaque, 255 fully
-                // transparent. The game fades objects by walking this value.
-                alpha: 0,
-                anim_stopped: false,
-                force_frame: false,
-                anim_finished: false,
-                finished_anim: 0,
-                anim_done: false,
-                loops_left: def
-                    .and_then(|d| d.animations.first())
-                    .and_then(|a| a.directions.first())
-                    .map(|d| d.repeat)
-                    .unwrap_or(0),
-                // Same seed as a runtime-created object: the start speed, so an
-                // animation at speed 100 moves on the first tick.
-                anim_counter: def
-                    .and_then(|d| d.animations.first())
-                    .and_then(|a| a.directions.first())
-                    .map(|d| d.max_speed.max(0) as i32)
-                    .unwrap_or(0),
-                z: 0,
-                scale_x: 1.0,
-                scale_y: 1.0,
-                offset_x: off_x,
-                offset_y: off_y,
-                width,
-                height,
-                effect_id: def.map(|d| d.effect_id).unwrap_or(0),
-                effect_params: def.map(|d| d.effect_params.clone()).unwrap_or_default(),
-            });
+            // A carried global instance replaces any copy placed in this frame.
+            if self.is_global_object(inst.object_info)
+                && carried_infos.contains(&inst.object_info)
+            {
+                continue;
+            }
+            if let Some(o) = self.build_instance(
+                inst.object_info,
+                inst.handle,
+                inst.x,
+                inst.y,
+                inst.layer,
+                starts_visible(def),
+            ) {
+                built.push(o);
+            }
         }
+        for g in carried_globals {
+            built.push(g);
+        }
+        // Global objects are present in every frame, using the placement from
+        // the first frame that defines them when there is no carried instance.
+        let templates = self.global_templates.clone();
+        for (info, handle, x, y, layer) in templates {
+            if built.iter().any(|i| i.object_info == info) {
+                continue;
+            }
+            if let Some(o) = self.build_instance(
+                info,
+                handle,
+                x,
+                y,
+                layer,
+                starts_visible(self.object_def(info)),
+            ) {
+                built.push(o);
+            }
+        }
+        // Keep frame placement handles; remap a global whose handle collides
+        // with an instance placed in this frame.
+        let mut used: Vec<u16> = Vec::new();
+        let mut next_handle = built.iter().map(|i| i.handle as u32).max().unwrap_or(0) + 1;
+        for inst in built.iter_mut() {
+            if used.contains(&inst.handle) {
+                while next_handle <= u16::MAX as u32
+                    && used.contains(&(next_handle as u16))
+                {
+                    next_handle += 1;
+                }
+                if next_handle <= u16::MAX as u32 {
+                    inst.handle = next_handle as u16;
+                    next_handle += 1;
+                }
+            }
+            used.push(inst.handle);
+        }
+        self.instances = built;
+    }
+
+    fn is_global_object(&self, object_info: u16) -> bool {
+        self.global_handles.contains(&object_info)
+    }
+
+    fn build_instance(
+        &self,
+        object_info: u16,
+        handle: u16,
+        x: i32,
+        y: i32,
+        layer: i16,
+        visible: bool,
+    ) -> Option<ObjectInstance> {
+        let def = self.object_def(object_info)?;
+        let (image, off_x, off_y, width, height) = self.initial_image(def);
+        let value_count = self
+            .value_counts
+            .get(&object_info)
+            .copied()
+            .unwrap_or(0)
+            .max(def.values.len());
+        let string_count = self
+            .string_counts
+            .get(&object_info)
+            .copied()
+            .unwrap_or(0)
+            .max(def.strings.len());
+        let mut values = def.values.clone();
+        values.resize(value_count, 0);
+        let mut strings = def.strings.clone();
+        strings.resize(string_count, String::new());
+        let start_anim = def.animations.first().map(|a| a.index).unwrap_or(0);
+        let platform = if def.object_type == 35 {
+            Some(platform_state_from_def(def))
+        } else {
+            None
+        };
+        Some(ObjectInstance {
+            handle,
+            object_info,
+            x,
+            y,
+            layer,
+            visible,
+            animation: start_anim,
+            direction: 0,
+            frame: 0,
+            image,
+            values,
+            strings,
+            flags: 0,
+            counter: def.counter.as_ref().map(|c| c.initial).unwrap_or(0),
+            text: def
+                .text_blitter
+                .as_ref()
+                .map(|t| t.text.clone())
+                .unwrap_or_default(),
+            text_color: def.ink_rgb,
+            // Fusion alpha: 0 opaque, 255 transparent.
+            alpha: 0,
+            anim_stopped: false,
+            force_frame: false,
+            anim_finished: false,
+            finished_anim: 0,
+            anim_done: false,
+            loops_left: def
+                .animations
+                .first()
+                .and_then(|a| a.directions.first())
+                .map(|d| d.repeat)
+                .unwrap_or(0),
+            // Anaconda seeds the counter with the start speed on creation, so
+            // speed 100 advances on the very first tick.
+            anim_counter: def
+                .animations
+                .first()
+                .and_then(|a| a.directions.first())
+                .map(|d| d.max_speed.max(0) as i32)
+                .unwrap_or(0),
+            z: 0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            offset_x: off_x,
+            offset_y: off_y,
+            width,
+            height,
+            effect_id: def.effect_id,
+            effect_params: def.effect_params.clone(),
+            platform,
+        })
     }
 
     /// Map an image handle from the game data to the image bank index used by
@@ -479,11 +609,21 @@ impl<'a> Runtime<'a> {
 
     /// Start or restart the current frame and run its start-of-frame events.
     pub fn enter_frame(&mut self, index: usize) {
+        let changed = index != self.frame_index || self.instances.is_empty();
+        let carried: Vec<ObjectInstance> = if changed {
+            self.instances
+                .iter()
+                .filter(|i| self.global_handles.contains(&i.object_info))
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
         if index < self.game.frames.len() {
             self.frame_index = index;
         }
         self.restart = false;
-        self.start_frame();
+        self.start_frame_with(carried);
         self.run_events(true);
     }
 
@@ -498,6 +638,7 @@ impl<'a> Runtime<'a> {
         self.frame_time_ms += 1000.0 / self.game.meta.frame_rate.max(1) as f64;
         self.update_sounds();
         self.advance_animations();
+        self.update_platforms();
         self.run_events(false);
         self.mouse_left_pressed = false;
         self.mouse_right_pressed = false;
@@ -561,77 +702,8 @@ impl<'a> Runtime<'a> {
             return None;
         }
         let handle = next as u16;
-        let def = self.object_def(object_info)?;
-        let (image, off_x, off_y, width, height) = self.initial_image(def);
-        let value_count = self
-            .value_counts
-            .get(&object_info)
-            .copied()
-            .unwrap_or(0)
-            .max(def.values.len());
-        let string_count = self
-            .string_counts
-            .get(&object_info)
-            .copied()
-            .unwrap_or(0)
-            .max(def.strings.len());
-        let mut values = def.values.clone();
-        values.resize(value_count, 0);
-        let mut strings = def.strings.clone();
-        strings.resize(string_count, String::new());
-        let start_anim = def.animations.first().map(|a| a.index).unwrap_or(0);
-        self.instances.push(ObjectInstance {
-            handle,
-            object_info,
-            x,
-            y,
-            layer,
-            visible: true,
-            animation: start_anim,
-            direction: 0,
-            frame: 0,
-            image,
-            values,
-            strings,
-            flags: 0,
-            counter: def.counter.as_ref().map(|c| c.initial).unwrap_or(0),
-            text: def
-                .text_blitter
-                .as_ref()
-                .map(|t| t.text.clone())
-                .unwrap_or_default(),
-            text_color: def.ink_rgb,
-            // Fusion alpha: 0 opaque, 255 transparent.
-            alpha: 0,
-            anim_stopped: false,
-            force_frame: false,
-            anim_finished: false,
-            finished_anim: 0,
-            anim_done: false,
-            loops_left: def
-                .animations
-                .first()
-                .and_then(|a| a.directions.first())
-                .map(|d| d.repeat)
-                .unwrap_or(0),
-            // Anaconda seeds the counter with the start speed on creation, so
-            // speed 100 advances on the very first tick.
-            anim_counter: def
-                .animations
-                .first()
-                .and_then(|a| a.directions.first())
-                .map(|d| d.max_speed.max(0) as i32)
-                .unwrap_or(0),
-            z: 0,
-            scale_x: 1.0,
-            scale_y: 1.0,
-            offset_x: off_x,
-            offset_y: off_y,
-            width,
-            height,
-            effect_id: def.effect_id,
-            effect_params: def.effect_params.clone(),
-        });
+        let inst = self.build_instance(object_info, handle, x, y, layer, true)?;
+        self.instances.push(inst);
         Some(handle)
     }
 
@@ -1392,6 +1464,118 @@ impl<'a> Runtime<'a> {
     }
 }
 
+fn parse_platform_number(bytes: &[u8]) -> f64 {
+    let mut val = 0.0f64;
+    let mut neg = false;
+    let mut any = false;
+    for &b in bytes {
+        if b < 10 {
+            break;
+        }
+        if b == b'-' {
+            neg = true;
+        } else if b.is_ascii_digit() {
+            any = true;
+            val = val * 10.0 + (b - b'0') as f64;
+        } else if b != b' ' {
+            break;
+        }
+    }
+    if !any {
+        0.0
+    } else if neg {
+        -val
+    } else {
+        val
+    }
+}
+
+/// Read the Platform.mfx object data. Anaconda's `DefaultObject.created` reads
+/// 8 skipped bytes, nine 16-byte ASCII numbers, then the two collision flags.
+fn platform_state_from_def(def: &ObjectDef) -> PlatformState {
+    let mut st = PlatformState::default();
+    let raw = &def.raw_common;
+    if raw.len() >= 154 {
+        let d = &raw[raw.len() - 154..];
+        let get = |i: usize| parse_platform_number(&d[8 + i * 16..8 + (i + 1) * 16]);
+        st.max_xv = get(0);
+        st.max_yv = get(1);
+        st.x_accel = get(2);
+        st.x_decel = get(3);
+        st.gravity = get(4);
+        st.jump_strength = get(5);
+        st.jump_hold_height = get(6);
+        st.step_up = get(7);
+        st.slope_correction = get(8);
+        st.through_collision_top = d[8 + 9 * 16] == 1;
+        st.jump_through = d[8 + 9 * 16 + 1] == 1;
+    }
+    st
+}
+
+/// Global object handles are marked with bit 15 in event 15-bit object
+/// references; collect those handles and the placement templates of the first
+/// frame that places each one.
+fn scan_globals(game: &Game) -> (Vec<u16>, Vec<(u16, u16, i32, i32, i16)>) {
+    let mut handles: Vec<u16> = Vec::new();
+    let mut add = |h: u16| {
+        if !handles.contains(&h) {
+            handles.push(h);
+        }
+    };
+    for frame in &game.frames {
+        for group in &frame.events {
+            for c in &group.conditions {
+                if c.object_info & 0x8000 != 0 {
+                    add(c.object_info & 0x7fff);
+                }
+                for p in &c.params {
+                    if p.code == 1 {
+                        if let Some(v) = p.ints.get(1) {
+                            if (*v as u16) & 0x8000 != 0 {
+                                add((*v as u16) & 0x7fff);
+                            }
+                        }
+                    }
+                }
+            }
+            for a in &group.actions {
+                if a.object_info & 0x8000 != 0 {
+                    add(a.object_info & 0x7fff);
+                }
+                for p in &a.params {
+                    if p.code == 1 {
+                        if let Some(v) = p.ints.get(1) {
+                            if (*v as u16) & 0x8000 != 0 {
+                                add((*v as u16) & 0x7fff);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut first_frame: BTreeMap<u16, usize> = BTreeMap::new();
+    for (fi, frame) in game.frames.iter().enumerate() {
+        for inst in &frame.instances {
+            if handles.contains(&inst.object_info) {
+                first_frame.entry(inst.object_info).or_insert(fi);
+            }
+        }
+    }
+    let mut templates = Vec::new();
+    for (info, fi) in first_frame {
+        if let Some(frame) = game.frames.get(fi) {
+            for inst in &frame.instances {
+                if inst.object_info == info {
+                    templates.push((info, inst.handle, inst.x, inst.y, inst.layer));
+                }
+            }
+        }
+    }
+    (handles, templates)
+}
+
 fn bump(map: &mut BTreeMap<u16, usize>, object_info: u16, index: i32) {
     if index < 0 {
         return;
@@ -1429,9 +1613,11 @@ fn scan_alterable_counts(game: &Game) -> (BTreeMap<u16, usize>, BTreeMap<u16, us
     for frame in &game.frames {
         for group in &frame.events {
             for cond in &group.conditions {
-                if cond.object_type == 2 && (cond.num == -42 || cond.num == -27) {
+                if cond.object_type == 2
+                    && (cond.num == -43 || cond.num == -42 || cond.num == -27)
+                {
                     if let Some(index) = cond.params.first().and_then(|p| p.ints.first()).copied() {
-                        bump(&mut values, cond.object_info, index);
+                        bump(&mut values, cond.object_info & 0x7fff, index);
                     }
                 }
                 for p in &cond.params {
@@ -1447,7 +1633,7 @@ fn scan_alterable_counts(game: &Game) -> (BTreeMap<u16, usize>, BTreeMap<u16, us
                     };
                     if let Some(map) = slot {
                         if let Some(index) = action.params.first().and_then(|p| p.ints.first()).copied() {
-                            bump(map, action.object_info, index);
+                            bump(map, action.object_info & 0x7fff, index);
                         }
                     }
                 }

@@ -49,11 +49,12 @@ through `RGB(r,g,b)`), `33/1`/`33/2`/`33/3` (position), `33/49` (alterable
 string), `33/65` (alpha) and the riddle's `33/-42`/`33/-36`/`33/31`..`33`
 checks; Active string compare `2/-36`, MoveBehind `2/59`, MoveInFront
 `2/60`, SetTimer `-4/0`, AddGlobalValueInt `-1/31` and StopLoop `-1/15` are
-also handled. The remaining used `33/*` actions still do nothing: `33/27` (27),
-`33/132` (24), `33/26` (19), `33/130`/`131` (12 each), `33/24` and `33/111`.
-Their meanings are not in the Anaconda tables this project uses, so they stay
-unimplemented until a source documents them. Counter actions `7/26`, `7/27`,
-`7/60` and `7/64` are also open.
+also handled. Counter actions `7/26` (hide), `7/27` (show), `7/60` (move in
+front) and `7/64` (effect parameter) are handled; the remaining used `33/*`
+actions still do nothing: `33/27` (27), `33/132` (24), `33/26` (19),
+`33/130`/`131` (12 each), `33/24` and `33/111`. Their meanings are not in the
+Anaconda tables this project uses, so they stay unimplemented until a source
+documents them.
 
 1. Render counter digits for object type 7. Read the counter block from the
    object definition: font, size, colour, alignment and zero padding.
@@ -101,8 +102,9 @@ file gives the same defaults as the original.
 
 ## Later work
 
-- Layer scroll and parallax.
-- Platform Movement and Box2D objects, only where a frame uses them.
+- Layer scroll and parallax (sort by Y `32/95` is implemented).
+- Platform Movement movement and ACEs are implemented; Box2D objects remain
+  open only where a frame uses them.
 - Full night event coverage: cameras, doors, vents, power, scares and 6 AM.
 - Real-hardware performance and memory pass.
 
