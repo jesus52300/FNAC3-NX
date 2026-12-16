@@ -411,6 +411,7 @@ impl GameBuilder {
             CHUNK_EXTENSIONS => self.read_extensions(data)?,
             CHUNK_FRAME_ITEMS_OLD1 | CHUNK_FRAME_ITEMS_OLD2 => self.read_objects(data)?,
             8771 | 8794 => {
+                self.read_shaders(data)?;
                 if std::env::var_os("FNAC_DEBUG_EXTRA").is_some() {
                     self.dump_shaders(data);
                 }
@@ -502,6 +503,55 @@ impl GameBuilder {
         Ok(())
     }
 
+    /// Read the project's shader bank. Each entry gives the effect file name
+    /// and the named parameters (with their Fusion types) that objects using
+    /// that effect store in chunk 17480.
+    fn read_shaders(&mut self, data: &[u8]) -> Result<()> {
+        if !self.game.shaders.is_empty() {
+            return Ok(());
+        }
+        let u32_at = |p: usize| -> Option<u32> {
+            data.get(p..p + 4)
+                .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        };
+        let asciz = |p: usize| -> String {
+            let mut out = String::new();
+            for &b in data.iter().skip(p) {
+                if b == 0 {
+                    break;
+                }
+                out.push(b as char);
+            }
+            out
+        };
+        let count = u32_at(0).unwrap_or(0) as usize;
+        for i in 0..count.min(64) {
+            let Some(off) = u32_at(4 + i * 4).map(|v| v as usize) else { break };
+            let (Some(name_off), Some(param_off)) = (u32_at(off), u32_at(off + 8)) else { break };
+            let name = asciz(off + name_off as usize);
+            let pbase = off + param_off as usize;
+            let params = u32_at(pbase).unwrap_or(0) as usize;
+            let mut list = Vec::new();
+            if let (Some(type_off), Some(names_off)) =
+                (u32_at(pbase + 4), u32_at(pbase + 8))
+            {
+                let names_at = pbase + names_off as usize;
+                let mut p = names_at;
+                for k in 0..params.min(32) {
+                    let n = asciz(p);
+                    p += n.len() + 1;
+                    let kind = data
+                        .get(pbase + type_off as usize + k)
+                        .copied()
+                        .unwrap_or(0);
+                    list.push(ShaderParam { name: n, kind });
+                }
+            }
+            self.game.shaders.push(ShaderDef { name, params: list });
+        }
+        Ok(())
+    }
+
     fn dump_shaders(&self, data: &[u8]) {
         let u32_at = |p: usize| -> Option<u32> {
             data.get(p..p + 4)
@@ -537,8 +587,18 @@ impl GameBuilder {
                 }
                 let _ = type_off;
             }
-            eprintln!("shader {} {} params {} {:?}", i, name, params, pnames);
-            if i == 2 {
+            let mut ptypes = Vec::new();
+            if let Some(type_off) = u32_at(pbase + 4) {
+                for k in 0..params.min(32) {
+                    if let Some(&b) = data.get(pbase + type_off as usize + k) {
+                        ptypes.push(b);
+                    }
+                }
+            }
+            let bg = u32_at(off + 12).unwrap_or(0);
+            eprintln!("shader {} {} params {} {:?} types {:?} bg {}", i, name, params, pnames, ptypes, bg);
+            // Only dump the source of PixelScrambleRev and PixelScaler.
+            if i == 3 || i == 7 {
                 let src = asciz(off + data_off as usize);
                 eprintln!("SHADERSRC {}", src.replace('\n', " "));
             }
@@ -631,12 +691,18 @@ impl GameBuilder {
                     if data.len() >= 8 {
                         def.effect_id = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
                         let count = u32::from_le_bytes([data[4], data[5], data[6], data[7]]) as usize;
-                        // SimpleMask.fx: fC (colour) then fFade (0-255).
-                        if def.effect_id == 2 && count >= 1 && data.len() >= 16 {
-                            def.effect_rgb = [data[8], data[9], data[10]];
-                            if count >= 2 {
-                                def.effect_fade = data[15];
+                        def.effect_params.clear();
+                        for i in 0..count.min(32) {
+                            let p = 8 + i * 4;
+                            if p + 4 > data.len() {
+                                break;
                             }
+                            def.effect_params.push(u32::from_le_bytes([
+                                data[p],
+                                data[p + 1],
+                                data[p + 2],
+                                data[p + 3],
+                            ]));
                         }
                     }
                     if std::env::var_os("FNAC_DEBUG_EXTRA").is_some() {

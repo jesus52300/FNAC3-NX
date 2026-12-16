@@ -28,6 +28,9 @@ Options:
   --run <ticks>     Run the event engine for n ticks and print a report
   --start-frame <n> Frame to start the run on (default: 0)
   --click <x>,<y>   Headless test: put the mouse there and click at tick 5
+  --type <text>     Headless test: press these keys from tick 20, one per tick
+  --type-at <n>     Tick to start typing (default: 20)
+  --key-gap <n>     Ticks between keys while typing (default: 2)
   --ir-only         Do not write images or sounds
   -h, --help        Show this help"
     );
@@ -44,6 +47,9 @@ fn main() -> ExitCode {
     let mut start_frame: usize = 0;
     // Headless input: place the virtual mouse at (x, y) and click once.
     let mut click: Option<(f32, f32)> = None;
+    let mut typed = String::new();
+    let mut type_at: u64 = 20;
+    let mut key_gap: u64 = 2;
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -88,6 +94,22 @@ fn main() -> ExitCode {
                     (Some(x), Some(y)) => click = Some((x, y)),
                     _ => usage(),
                 }
+            }
+            "--type" => {
+                typed = args.next().unwrap_or_else(|| usage());
+            }
+            "--type-at" => {
+                type_at = args
+                    .next()
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .unwrap_or_else(|| usage());
+            }
+            "--key-gap" => {
+                key_gap = args
+                    .next()
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .filter(|v| *v > 1)
+                    .unwrap_or_else(|| usage());
             }
             "--ir-only" => {
                 opts.want_images = false;
@@ -198,6 +220,21 @@ fn main() -> ExitCode {
             if click.is_some() && done == 6 {
                 rt.mouse_left = false;
             }
+            // Type one key per tick: press at an even tick, release at the next.
+            for (i, ch) in typed.chars().enumerate() {
+                let code = if ch == '\n' {
+                    13
+                } else {
+                    ch.to_ascii_uppercase() as usize
+                };
+                if code < 256 {
+                    if done == type_at + (i as u64) * key_gap {
+                        rt.keys_down[code] = true;
+                    } else if done == type_at + 1 + (i as u64) * key_gap {
+                        rt.keys_down[code] = false;
+                    }
+                }
+            }
             rt.tick();
             done += 1;
             if let Some(next) = rt.frame_jump.take() {
@@ -218,7 +255,7 @@ fn main() -> ExitCode {
             println!("timers:    {:?}", rt.timers);
             println!("groups:    {:?}", rt.group_active);
             for inst in &rt.instances {
-                if inst.object_info == 616 || inst.object_info == 732 || inst.object_info == 734 {
+                if matches!(inst.object_info, 616 | 730 | 731 | 732 | 734) {
                     println!("  inst {} info {} text {:?} values {:?} strings {:?}",
                              inst.handle, inst.object_info, inst.text, inst.values, inst.strings);
                 }
@@ -253,9 +290,10 @@ fn main() -> ExitCode {
         if std::env::var_os("FNAC_DEBUG_SPRITES").is_some() {
             for s in sprites.iter().take(n) {
                 println!(
-                    "SPR {} {} {} {} {} {} {} {} {} {} {}",
+                    "SPR {} {} {} {} {} {} {} {} {} {} {} fx {} {:.3} {:.3} {:.3} {:.3} key {} rgb {} {} {}",
                     s.image, s.x, s.y, s.width, s.height, s.alpha, s.mode,
-                    s.u0, s.v0, s.u1, s.v1
+                    s.u0, s.v0, s.u1, s.v1, s.effect, s.p0, s.p1, s.p2, s.p3,
+                    s.key_image, s.tr, s.tg, s.tb
                 );
             }
             println!("visible instances:");

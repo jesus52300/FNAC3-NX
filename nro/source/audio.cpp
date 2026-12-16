@@ -200,24 +200,34 @@ static void mix_block(int16_t* out, int frames) {
     }
 }
 
+static void finish_buffer(AudioOutBuffer* buf) {
+    int frames = (int)(buf->buffer_size / 4);
+    if (frames > OUT_FRAMES) frames = OUT_FRAMES;
+    mutexLock(&g_lock);
+    mix_block((int16_t*)buf->buffer, frames);
+    mutexUnlock(&g_lock);
+    buf->data_size = buf->buffer_size;
+    audoutAppendAudioOutBuffer(buf);
+}
+
 static void mixer_thread(void* unused) {
     (void)unused;
     while (g_running) {
+        // audoutWaitPlayFinish returns ONE released AudioOutBuffer pointer;
+        // `count` says how many are waiting, not how many pointers it wrote.
+        // Treating it as an array reads other buffers (some still queued),
+        // mixes into them and appends them twice. That corrupts the queue and
+        // is heard as crackle. Take one buffer per call, then drain the rest.
         AudioOutBuffer* released = NULL;
         u32 count = 0;
         if (R_FAILED(audoutWaitPlayFinish(&released, &count, UINT64_MAX))) break;
-        // The wait can hand back more than one buffer at a time. Every one of
-        // them must go back to `audout`, or the queue runs dry and the sound
-        // breaks up.
-        for (u32 b = 0; b < count; b++) {
-            AudioOutBuffer* buf = &released[b];
-            int frames = (int)(buf->buffer_size / 4);
-            if (frames > OUT_FRAMES) frames = OUT_FRAMES;
-            mutexLock(&g_lock);
-            mix_block((int16_t*)buf->buffer, frames);
-            mutexUnlock(&g_lock);
-            buf->data_size = buf->buffer_size;
-            audoutAppendAudioOutBuffer(buf);
+        if (released && count > 0) finish_buffer(released);
+        for (;;) {
+            released = NULL;
+            count = 0;
+            if (R_FAILED(audoutGetReleasedAudioOutBuffer(&released, &count))) break;
+            if (count == 0 || !released) break;
+            finish_buffer(released);
         }
     }
 }

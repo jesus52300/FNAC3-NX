@@ -754,6 +754,69 @@ impl<'a> Runtime<'a> {
                     }
                 }
             }
+            // HWA shader effects. 2/63 SetEffect picks a shader by file name
+            // (for example "FlipX.fx"); 2/64 SetEffectParameter sets one
+            // named parameter of the current shader.
+            (2, 63) => {
+                let name = action
+                    .params
+                    .iter()
+                    .find(|p| p.code == 64 || p.expr.is_some() || !p.raw.is_empty())
+                    .and_then(|p| self.eval_param_string(p, scope))
+                    .unwrap_or_default();
+                if name.is_empty() {
+                    return;
+                }
+                let wanted = name.to_ascii_lowercase();
+                let wanted_fx = alloc::format!("{}.fx", wanted);
+                let found = self.game.shaders.iter().position(|s| {
+                    let sname = s.name.to_ascii_lowercase();
+                    sname == wanted || sname == wanted_fx
+                });
+                let Some(id) = found else { return };
+                let param_count = self.game.shaders[id].params.len();
+                for h in targets {
+                    if let Some(i) = self.instance_mut(h) {
+                        i.effect_id = id as u32;
+                        i.effect_params = alloc::vec![0u32; param_count];
+                    }
+                }
+            }
+            (2, 64) => {
+                let name = self
+                    .param_text_eval(&action.params, 0, scope)
+                    .unwrap_or_default();
+                let Ok(value) = self.eval_param_number(&action.params, 1, scope) else {
+                    return;
+                };
+                if name.is_empty() {
+                    return;
+                }
+                for h in targets {
+                    let Some((id, index, kind)) = self.instance(h).and_then(|i| {
+                        let shader = self.game.shaders.get(i.effect_id as usize)?;
+                        let idx = shader
+                            .params
+                            .iter()
+                            .position(|p| p.name.eq_ignore_ascii_case(&name))?;
+                        Some((i.effect_id, idx, shader.params[idx].kind))
+                    }) else {
+                        continue;
+                    };
+                    let raw = if kind == 1 {
+                        (value as f32).to_bits()
+                    } else {
+                        value as i32 as u32
+                    };
+                    let _ = id;
+                    if let Some(i) = self.instance_mut(h) {
+                        if i.effect_params.len() <= index {
+                            i.effect_params.resize(index + 1, 0);
+                        }
+                        i.effect_params[index] = raw;
+                    }
+                }
+            }
             // Text Blitter: 49 sets alterable string (text input buffer),
             // 2/3 SetX/SetY and 1 SetPosition from a position block.
             (33, 49) => {
@@ -1457,6 +1520,7 @@ impl<'a> Runtime<'a> {
                     40 => Ok(inst.width as f64),
                     41 => Ok(inst.height as f64),
                     80 => Ok(inst.counter as f64),
+                    81 => Ok(inst.scale_x as f64),
                     _ => Err(key),
                 }
             }
@@ -2108,6 +2172,8 @@ pub const IMPLEMENTED_ACTIONS: &[(i16, i16)] = &[
     (2, 36),
     (2, 49),
     (2, 61),
+    (2, 63),
+    (2, 64),
     (7, 80),
     (7, 81),
     (7, 82),

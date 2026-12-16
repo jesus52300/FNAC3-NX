@@ -4,6 +4,25 @@ Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`).
 
+## 2026-12-16 — Riddle input and on-screen keyboard
+
+A headless run of frame 59 now types keys and plays through the whole riddle.
+The test presses Space to move through the four intro dialogue lines, types
+`lollipop`, then presses Enter. The frame accepts the answer, hides the cursor,
+clears the input, sets dialogue stage `D3` (`you finally remember, huh?`), and
+moves text blitter 734 to y=480 with `33/1`. No unimplemented opcode is
+reported.
+
+- Added `2/81` (current scale) to the expression evaluator. Frame 59 uses it
+  to pulse the menu buttons with `2/85`/`2/86`.
+- Added headless typing options to `fnac-decompile`: `--type`, `--type-at` and
+  `--key-gap`. A newline in `--type` sends Enter.
+- Switch frontend now has an on-screen keyboard on the `-` button. Typed text
+  is sent to the game one key per tick, then Enter. Hold `R` for Backspace.
+- Rebuilt `dist/sd/switch/fnac3/fnac3recomp.nro` (679,992 bytes, MD5
+  `3045a70b8d5cf3d79358649099ef43a2`). `game.fnac` is unchanged.
+- Not checked yet: on-screen keyboard on Switch hardware.
+
 ## 2026-12-15 — Hardware run of 1215d: the SD card still had the old game.fnac
 
 Hardware log on `FNAC3 1215d`: the Menu draws, `New Game` still gives a black

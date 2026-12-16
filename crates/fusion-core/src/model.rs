@@ -16,6 +16,27 @@ pub struct Game {
     pub frames: Vec<Frame>,
     pub images: Vec<ImageRef>,
     pub sounds: Vec<SoundRef>,
+    /// Pixel shader bank (top-level chunk 8771). An object's `effect_id` is an
+    /// index into this list.
+    pub shaders: Vec<ShaderDef>,
+}
+
+/// One pixel shader from the project's shader bank.
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct ShaderDef {
+    /// File name, for example `SimpleMask.fx`.
+    pub name: String,
+    pub params: Vec<ShaderParam>,
+}
+
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct ShaderParam {
+    pub name: String,
+    /// Fusion parameter type: 0 int, 1 float, 2 colour (4 bytes), 3 image
+    /// handle (or texture index). The parameter value is always 4 bytes.
+    pub kind: u8,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -84,15 +105,14 @@ pub struct ObjectDef {
     pub ink_effect: u8,
     /// Blend coefficient 0-255 used by the semi-transparent ink.
     pub ink_blend: u8,
-    /// Raw ink-effect colour parameter. Fusion applies it to HWA/shader
-    /// effects, which this renderer does not run yet; plain ink ignores it.
+    /// HWA RGB coefficient. Every sprite's colour is multiplied by it.
     pub ink_rgb: [u8; 3],
     /// Object shader index from chunk 17480 (0-based into the shader bank).
-    /// Stored for the future shader path; sprites draw untinted for now.
     pub effect_id: u32,
-    /// SimpleMask.fx parameters: target colour and fade (0-255).
-    pub effect_rgb: [u8; 3],
-    pub effect_fade: u8,
+    /// Raw 4-byte shader parameter values from chunk 17480, in parameter
+    /// order. Float parameters hold their IEEE bits; colour parameters hold
+    /// R,G,B,A bytes; image parameters hold an image handle.
+    pub effect_params: Vec<u32>,
     pub name: String,
     pub identifier: [u8; 4],
     pub animations: Vec<Animation>,

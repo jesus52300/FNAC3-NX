@@ -75,6 +75,10 @@ pub struct ObjectInstance {
     pub offset_y: i32,
     pub width: i32,
     pub height: i32,
+    /// Current shader effect (index into `Game::shaders`), changed by 2/63.
+    pub effect_id: u32,
+    /// Current shader effect parameter values, changed by 2/64.
+    pub effect_params: Vec<u32>,
 }
 
 /// One sprite for the renderer. `image` is an image bank index.
@@ -96,6 +100,22 @@ pub struct Sprite {
     pub v0: f32,
     pub u1: f32,
     pub v1: f32,
+    /// HWA RGB coefficient (255 = unchanged).
+    pub tr: u8,
+    pub tg: u8,
+    pub tb: u8,
+    pub blend: u8,
+    /// HWA shader effect kind: 0 none, 1 SimpleMask, 2 PixelScrambleRev,
+    /// 3 FlipX. Other shaders draw as plain sprites.
+    pub effect: u32,
+    /// Effect parameters, prepared for the renderer.
+    pub p0: f32,
+    pub p1: f32,
+    pub p2: f32,
+    pub p3: f32,
+    /// Second texture for PixelScrambleRev (key image), image bank index.
+    pub key_image: u16,
+    pub _pad2: u16,
 }
 
 /// One playing sample on the Fusion Sound object. The audio itself is decoded
@@ -388,6 +408,8 @@ impl<'a> Runtime<'a> {
                 offset_y: off_y,
                 width,
                 height,
+                effect_id: def.map(|d| d.effect_id).unwrap_or(0),
+                effect_params: def.map(|d| d.effect_params.clone()).unwrap_or_default(),
             });
         }
     }
@@ -593,6 +615,8 @@ impl<'a> Runtime<'a> {
             offset_y: off_y,
             width,
             height,
+            effect_id: def.effect_id,
+            effect_params: def.effect_params.clone(),
         });
         Some(handle)
     }
@@ -653,6 +677,7 @@ impl<'a> Runtime<'a> {
             if !matches!(def.object_type, 0 | 1 | 2 | 3) {
                 continue;
             }
+            let fx = self.sprite_effect(def, inst);
             if n < out.len() {
                 out[n] = Sprite {
                     image: inst.image,
@@ -667,11 +692,63 @@ impl<'a> Runtime<'a> {
                     v0: 0.0,
                     u1: 1.0,
                     v1: 1.0,
+                    tr: def.ink_rgb[0],
+                    tg: def.ink_rgb[1],
+                    tb: def.ink_rgb[2],
+                    blend: def.ink_blend,
+                    effect: fx.0,
+                    p0: fx.1,
+                    p1: fx.2,
+                    p2: fx.3,
+                    p3: fx.4,
+                    key_image: fx.5,
+                    _pad2: 0,
                 };
                 n += 1;
             }
         }
         n
+    }
+
+    /// Raw value of a shader parameter on this instance, by parameter name.
+    pub fn effect_param(&self, inst: &ObjectInstance, name: &str) -> Option<u32> {
+        let shader = self.game.shaders.get(inst.effect_id as usize)?;
+        let index = shader
+            .params
+            .iter()
+            .position(|p| p.name.eq_ignore_ascii_case(name))?;
+        Some(inst.effect_params.get(index).copied().unwrap_or(0))
+    }
+
+    /// Prepare the renderer's effect fields for one instance.
+    /// Returns `(kind, p0, p1, p2, p3, key_image)`.
+    fn sprite_effect(&self, def: &ObjectDef, inst: &ObjectInstance) -> (u32, f32, f32, f32, f32, u16) {
+        let name = self
+            .game
+            .shaders
+            .get(inst.effect_id as usize)
+            .map(|s| s.name.as_str())
+            .unwrap_or("");
+        if name.starts_with("SimpleMask") {
+            // rgb = rgb + (fC - rgb) * fFade, with fC stored as R,G,B,A bytes.
+            let color = self.effect_param(inst, "fC").unwrap_or(0xFFFF_FFFF);
+            let fade = self.effect_param(inst, "fFade").map(f32::from_bits).unwrap_or(0.0);
+            let r = (color & 0xFF) as f32 / 255.0;
+            let g = ((color >> 8) & 0xFF) as f32 / 255.0;
+            let b = ((color >> 16) & 0xFF) as f32 / 255.0;
+            return (1, r, g, b, fade, 0);
+        }
+        if name.starts_with("PixelScrambleRev") {
+            // key is an image handle; the renderer binds it as a second texture.
+            let handle = self.effect_param(inst, "key").unwrap_or(0) as u16;
+            let key_image = self.image_index(handle).unwrap_or(0) as u16;
+            return (2, 0.0, 0.0, 0.0, 0.0, key_image);
+        }
+        if name.starts_with("FlipX") {
+            return (3, 0.0, 0.0, 0.0, 0.0, 0);
+        }
+        let _ = def;
+        (0, 0.0, 0.0, 0.0, 0.0, 0)
     }
 
     fn push_counter(
@@ -731,6 +808,17 @@ impl<'a> Runtime<'a> {
                     v0: 0.0,
                     u1: 1.0,
                     v1: 1.0,
+                    tr: def.ink_rgb[0],
+                    tg: def.ink_rgb[1],
+                    tb: def.ink_rgb[2],
+                    blend: def.ink_blend,
+                    effect: 0,
+                    p0: 0.0,
+                    p1: 0.0,
+                    p2: 0.0,
+                    p3: 0.0,
+                    key_image: 0,
+                    _pad2: 0,
                 })
             })
             .collect();
@@ -810,6 +898,17 @@ impl<'a> Runtime<'a> {
                     v0: sy as f32 / ah,
                     u1: (sx + cw) as f32 / aw,
                     v1: (sy + ch) as f32 / ah,
+                    tr: def.ink_rgb[0],
+                    tg: def.ink_rgb[1],
+                    tb: def.ink_rgb[2],
+                    blend: def.ink_blend,
+                    effect: 0,
+                    p0: 0.0,
+                    p1: 0.0,
+                    p2: 0.0,
+                    p3: 0.0,
+                    key_image: 0,
+                    _pad2: 0,
                 };
                 *n += 1;
             }
