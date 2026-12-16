@@ -71,6 +71,7 @@ Actions:
 | `-2/0`, `-2/4`, `-2/6` | Sound: play, play looping, stop a sample |
 | `33/80` | Text Blitter: set text |
 | `33/129` | Text Blitter: append text |
+| `33/66` | Text Blitter: set text colour (value from `RGB(r,g,b)`) |
 | `7/24` | counter: clear timer (recorded, no state change) |
 
 Expressions: constants, strings, global value, frame width/height/number,
@@ -78,9 +79,10 @@ Expressions: constants, strings, global value, frame width/height/number,
  animation frame/number, direction, alterable value/string, alpha, layer and
  counter value. Arithmetic is parsed with the Fusion precedence (`+ -`, then
  `* / mod`, then `^`) and the parenthesis items `-1/-1` and `-1/-2`, like
- Anaconda's evaluater. System functions `-1/1` Random (0..n-1) and `-1/10`
- Sin, `-1/11` Cos (degrees) are implemented; Fusion stores each argument as a
- nested expression that ends at its closing parenthesis.
+ Anaconda's evaluater. System functions `-1/1` Random (0..n-1), `-1/10`
+ Sin and `-1/11` Cos (degrees), `-1/19` Left$, `-1/20` Right$, `-1/21` Mid$,
+ `-1/22` StringLength and `-1/42` RGB(r,g,b) are implemented; Fusion stores
+ each argument as a nested expression that ends at its closing parenthesis.
 
 Event groups are structural: Fusion stores a group as system condition
 `-1/-10` (parameter 38 = flags, id, name) and an end marker `-1/-11`. The
@@ -95,9 +97,9 @@ using `char_width`, `char_height`, the character map, the sheet offsets and the
 spacing fields.
 
 Still missing and reported at run time: backdrop overlap `2/-23`, compare
-alterable string `2/-36`, the animation direction mask `2/-8`, shader effects
-`2/63` and `2/64`, movement and speed actions, the rest of the Text Blitter
-actions (`33/3`, `33/66`, `33/1` and others), counter actions `7/26`, `7/27`,
+alterable string `2/-36`, the animation direction mask `2/-8`, movement and
+speed actions, the remaining Text Blitter actions (`33/26`, `33/27`,
+`33/24`, `33/111`, `33/130`..`33/132`), counter actions `7/26`, `7/27`,
 `7/60`, `7/64`, the music and pause sound actions, the `Layer` extension, the `kcini` save file
 persistence and the Box2D/Platform extensions.
 

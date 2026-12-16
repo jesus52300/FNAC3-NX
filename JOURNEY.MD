@@ -4,6 +4,26 @@ Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`).
 
+## 2026-12-16 — Text Blitter colour action and RGB expression
+
+`33/66` (Set text colour) now sets the Text Blitter glyph colour. Every one
+of its 391 uses in the game passes Fusion's `RGB(r,g,b)` expression, so the
+expression evaluator now handles `-1/42` too and returns the colour in the
+same `0x00BBGGRR` order the action unpacks.
+
+- `ObjectInstance` gained `text_color`, seeded from the object's `ink_rgb`
+  (the Text Blitter's default colour in the game data) and changed by
+  `33/66`. Glyph sprites use it as their RGB tint.
+- Headless check: frame 18 (`CAfound`) start event runs `33/66` with
+  `RGB(204,0,70)`; the glyph sprites draw with `rgb 204 0 70` (before: the
+  default `234 0 70`). No missing expressions or conditions in frames 18, 22,
+  45, 55, 59.
+- `docs/OPCODES.md` and `PLAN.md` updated. `PACK_VERSION` stays 12, so
+  `game.fnac` is unchanged.
+- Rebuilt `dist/sd/switch/fnac3/fnac3recomp.nro` (696,376 bytes, MD5
+  `4cc4aacacd6dd5f9e8190f6a122526b4`), title `FNAC3 1216b`.
+- Not checked yet on Switch hardware.
+
 ## 2026-12-16 — Riddle input and on-screen keyboard
 
 A headless run of frame 59 now types keys and plays through the whole riddle.

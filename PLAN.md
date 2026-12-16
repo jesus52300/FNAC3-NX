@@ -44,12 +44,14 @@ and risk. A high impact with a low effort goes first.
 
 **State: in progress.** Counter digits (object type 7) and Text Blitter
 (object type 33) now draw. The runtime runs the text actions `33/80` (set
-text, 615 uses) and `33/129` (append). The other used `33/*` actions still do
-nothing: `33/3` (500), `33/66` (391), `33/1` (42), `33/27` (27), `33/49`
-(27), `33/132` (24), `33/26` (19), `33/130`/`131` (12 each). Their meanings are
-not in the Anaconda tables this project uses, so they are left unimplemented
-until a source documents them. Counter actions `7/26`, `7/27`, `7/60` and
-`7/64` are also open.
+text, 615 uses), `33/129` (append), `33/66` (set text colour, 391 uses,
+through `RGB(r,g,b)`), `33/1`/`33/2`/`33/3` (position), `33/49` (alterable
+string), `33/65` (alpha) and the riddle's `33/-42`/`33/-36`/`33/31`..`33`
+checks. The remaining used `33/*` actions still do nothing: `33/27` (27),
+`33/132` (24), `33/26` (19), `33/130`/`131` (12 each), `33/24` and `33/111`.
+Their meanings are not in the Anaconda tables this project uses, so they stay
+unimplemented until a source documents them. Counter actions `7/26`, `7/27`,
+`7/60` and `7/64` are also open.
 
 1. Render counter digits for object type 7. Read the counter block from the
    object definition: font, size, colour, alignment and zero padding.

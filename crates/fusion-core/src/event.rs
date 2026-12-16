@@ -856,6 +856,25 @@ impl<'a> Runtime<'a> {
                     }
                 }
             }
+            // Text Blitter 66: Set text colour. Every use in this game passes
+            // Fusion's RGB(r,g,b) expression; the value is 0x00BBGGRR (byte 0
+            // is red), so the low three bytes are the colour.
+            (33, 66) => {
+                let Ok(value) = self.eval_param_number(&action.params, 0, scope) else {
+                    return;
+                };
+                let v = value as i64 as u32;
+                let rgb = [
+                    (v & 0xFF) as u8,
+                    ((v >> 8) & 0xFF) as u8,
+                    ((v >> 16) & 0xFF) as u8,
+                ];
+                for h in targets {
+                    if let Some(i) = self.instance_mut(h) {
+                        i.text_color = rgb;
+                    }
+                }
+            }
             // Text Blitter: 80 sets the string, 129 appends to it. The text is
             // stored per instance and drawn from the object's glyph sheet.
             (33, 80) | (33, 129) => {
@@ -1390,6 +1409,24 @@ impl<'a> Runtime<'a> {
                 self.eval_string_until(items, pos, scope, &mut text, false);
                 Self::skip_close(items, pos);
                 Ok(text.chars().count() as f64)
+            }
+            // RGB(r,g,b): Fusion returns a colour as 0x00BBGGRR.
+            42 => {
+                let mut args = [0.0f64; 3];
+                for (i, a) in args.iter_mut().enumerate() {
+                    *a = self.eval_expr(items, pos, scope, 0)?;
+                    if i < 2 {
+                        if let Some(sep) = items.get(*pos) {
+                            if sep.object_type == -1 && sep.num == -3 {
+                                *pos += 1;
+                            }
+                        }
+                    }
+                }
+                Self::skip_close(items, pos);
+                Ok((args[0] as i64 as f64)
+                    + (args[1] as i64 as f64) * 256.0
+                    + (args[2] as i64 as f64) * 65536.0)
             }
             // Opening parenthesis: the group ends at its closing parenthesis.
             -1 => {
@@ -2174,6 +2211,7 @@ pub const IMPLEMENTED_ACTIONS: &[(i16, i16)] = &[
     (2, 61),
     (2, 63),
     (2, 64),
+    (33, 66),
     (7, 80),
     (7, 81),
     (7, 82),

@@ -46,6 +46,9 @@ pub struct ObjectInstance {
     pub counter: i32,
     /// Text Blitter string. Defaults to the object data and changes with 33/80.
     pub text: String,
+    /// Text Blitter colour (RGB bytes). Defaults to the object's ink RGB and
+    /// changes with action 33/66 (Set text colour).
+    pub text_color: [u8; 3],
     pub alpha: i32,
     /// Animation stopped by action 2/15 (2/16 starts it again).
     pub anim_stopped: bool,
@@ -381,6 +384,7 @@ impl<'a> Runtime<'a> {
                     .and_then(|d| d.text_blitter.as_ref())
                     .map(|t| t.text.clone())
                     .unwrap_or_default(),
+                text_color: def.map(|d| d.ink_rgb).unwrap_or([255, 255, 255]),
                 // Fusion's alpha coefficient: 0 is opaque, 255 fully
                 // transparent. The game fades objects by walking this value.
                 alpha: 0,
@@ -587,6 +591,7 @@ impl<'a> Runtime<'a> {
                 .as_ref()
                 .map(|t| t.text.clone())
                 .unwrap_or_default(),
+            text_color: def.ink_rgb,
             // Fusion alpha: 0 opaque, 255 transparent.
             alpha: 0,
             anim_stopped: false,
@@ -898,9 +903,9 @@ impl<'a> Runtime<'a> {
                     v0: sy as f32 / ah,
                     u1: (sx + cw) as f32 / aw,
                     v1: (sy + ch) as f32 / ah,
-                    tr: def.ink_rgb[0],
-                    tg: def.ink_rgb[1],
-                    tb: def.ink_rgb[2],
+                    tr: inst.text_color[0],
+                    tg: inst.text_color[1],
+                    tb: inst.text_color[2],
                     blend: def.ink_blend,
                     effect: 0,
                     p0: 0.0,
