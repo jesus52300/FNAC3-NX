@@ -4,34 +4,6 @@ Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`).
 
-## 2026-12-17 — Backdrop collision, LookAt, SetAngle, ForceSpeed, Min/Max, Floor
-
-This batch implements the remaining backdrop collision and background colour
-opcodes, plus LookAt, SetAngle, ForceSpeed/RestoreSpeed, Floor, Min and Max:
-
-- Conditions `2/-23` IsOverlappingBackground and `2/-13` OnBackgroundCollision:
-  collision test against same-layer backdrop instances whose obstacle flag is
-  not 0 (solid tiles), using the same AABB overlap used for active objects.
-  Negated conditions invert the selection correctly.
-- Action `2/14` LookAt: faces the first instance of the position parameter's
-  parent object, adds the position offset and optional action point, and sets
-  the 32-way direction with Fusion's `direction_from` formula.
-- Action `2/88` SetAngle: stores the angle in degrees on the instance. The
-  renderer does not rotate sprites yet.
-- Action `2/19` ForceSpeed and `2/22` RestoreSpeed: override and clear the
-  animation playback speed (does not change movement speed).
-- Action `-3/23` SetFrameBackgroundColor: stores R,G,B from the parameter
-  as `0x00BBGGRR` and uses it for the frame background.
-- Expression `-1/31` Floor, `-1/40` Min and `-1/41` Max; expression item
-  `2/83` GetAngle.
-- Headless check: frames 17, 13, 22, 16 and 9 each report 0 missing
-  conditions, expressions and actions over 3 ticks.
-- `docs/OPCODES.md` updated. `PACK_VERSION` stays 12, so `game.fnac` is
-  unchanged (MD5 `91720913991123d99ae13a371cb739ff`).
-- Rebuilt `dist/sd/switch/fnac3/fnac3recomp.nro` (729,144 bytes, MD5
-  `5fb8a8cbae045b494c57e66a5d2e82d2`), title `FNAC3 1216e`.
-- Not checked yet on Switch hardware.
-
 ## 2026-12-16 — Platform movement, Layer sort, global objects and counters
 
 A larger batch of missed opcodes and extension behaviour is implemented:

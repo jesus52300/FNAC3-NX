@@ -43,7 +43,6 @@ Conditions:
 | `2/-17`, `2/-16` | compare X / compare Y |
 | `2/-1` | compare current animation frame |
 | `2/-14`, `2/-4` | collision / overlapping object |
-| `2/-23`, `2/-13` | backdrop overlap / background collision (obstacle tiles) |
 | `7/-81` | compare counter value |
 | `-1/-4` | RestrictFor: fire once per N milliseconds |
 | `-5/-15` | compare total non-backdrop object count |
@@ -56,16 +55,12 @@ Actions:
 | type/num | meaning |
 | --- | --- |
 | `-3/2` | jump to frame |
-| `-3/23` | set frame background colour |
 | `-3/4`, `-3/5`, `-3/6` | end app, restart app, restart frame |
 | `-4/1` | fire timer event after a delay |
 | `-1/0` | comment / group marker (does nothing) |
 | `-1/6`, `-1/7` | activate group, deactivate group |
 | `2/1`, `2/2`, `2/3` | set position, X, Y |
 | `2/17`, `2/23` | change animation, set direction |
-| `2/14` | LookAt (face a position) |
-| `2/19`, `2/22` | ForceSpeed / RestoreSpeed (animation speed) |
-| `2/88` | SetAngle |
 | `2/24`, `2/26`, `2/27`, `7/26`, `7/27` | destroy, hide, show (Active and Counter) |
 | `7/60` | counter: move in front of the object parameter |
 | `7/64` | counter: set HWA shader parameter (like `2/64`) |
@@ -99,12 +94,10 @@ Expressions: constants, strings, global value, frame width/height/number,
  animation frame/number, direction, alterable value/string, alpha, layer and
  counter value. Arithmetic is parsed with the Fusion precedence (`+ -`, then
  `* / mod`, then `^`) and the parenthesis items `-1/-1` and `-1/-2`, like
- Anaconda's evaluater. System functions `-1/1` Random (0..n-1), `-1/10` Sin and `-1/11` Cos (degrees),
- `-1/19` Left$, `-1/20` Right$, `-1/21` Mid$, `-1/22` StringLength,
- `-1/31` Floor, `-1/40` Min, `-1/41` Max and `-1/42` RGB(r,g,b) are implemented;
- Fusion stores each argument as a nested expression that ends at its closing
- parenthesis. The Active expression `-1` item `2/83` GetAngle is also
- implemented.
+ Anaconda's evaluater. System functions `-1/1` Random (0..n-1), `-1/10`
+ Sin and `-1/11` Cos (degrees), `-1/19` Left$, `-1/20` Right$, `-1/21` Mid$,
+ `-1/22` StringLength and `-1/42` RGB(r,g,b) are implemented; Fusion stores
+ each argument as a nested expression that ends at its closing parenthesis.
 
 Event groups are structural: Fusion stores a group as system condition
 `-1/-10` (parameter 38 = flags, id, name) and an end marker `-1/-11`. The
@@ -134,10 +127,12 @@ type 33 (Text Blitter) draws its glyphs from the object's own glyph sheet,
 using `char_width`, `char_height`, the character map, the sheet offsets and the
 spacing fields.
 
-Still missing and reported at run time: movement actions (`2/4`, `2/5`, `2/6`,
-`2/9`), ReplaceColor `2/84`, the remaining Text Blitter actions (`33/26`,
-`33/27`, `33/24`, `33/111`, `33/130`..`33/132`), the music and pause sound
-actions, the `kcini` save file persistence and the Box2D extensions.
+Still missing and reported at run time: backdrop overlap `2/-23`, background
+collision `2/-13`, LookAt `2/14`, frame background colour `-3/23`, movement
+and speed actions (`2/4`, `2/5`, `2/6`, `2/9`, `2/19`), SetAngle `2/88`,
+ReplaceColor `2/84`, the remaining Text Blitter actions (`33/26`, `33/27`,
+`33/24`, `33/111`, `33/130`..`33/132`), the music and pause sound actions,
+the `kcini` save file persistence and the Box2D extensions.
 
 `type/num` is the pair Fusion stores for each condition and action. The
 counts order the work; the table above lists what the runtime already runs.

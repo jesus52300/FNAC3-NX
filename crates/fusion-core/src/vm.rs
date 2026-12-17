@@ -113,10 +113,6 @@ pub struct ObjectInstance {
     pub effect_params: Vec<u32>,
     /// Platform.mfx state for object type 35.
     pub platform: Option<PlatformState>,
-    /// Rotation angle in degrees from action 2/88 (SetAngle).
-    pub angle: f32,
-    /// Forced animation speed from action 2/19 (2/22 restores normal speed).
-    pub forced_speed: Option<i32>,
 }
 
 /// One sprite for the renderer. `image` is an image bank index.
@@ -286,8 +282,6 @@ pub struct Runtime<'a> {
     pub restrict_last: BTreeMap<u64, f64>,
     /// While a Platform collision test fires its events: (platform instance, cond num).
     pub platform_test: Option<(u16, i16)>,
-    /// Frame background colour overridden by action -3/23 (0x00BBGGRR).
-    pub background_override: Option<u32>,
 }
 
 impl<'a> Runtime<'a> {
@@ -362,18 +356,11 @@ impl<'a> Runtime<'a> {
             global_templates,
             restrict_last: BTreeMap::new(),
             platform_test: None,
-            background_override: None,
         }
     }
 
     pub fn frame(&self) -> Option<&'a Frame> {
         self.game.frames.get(self.frame_index)
-    }
-
-    /// Current frame background as 0x00BBGGRR, including action -3/23.
-    pub fn background(&self) -> u32 {
-        self.background_override
-            .unwrap_or_else(|| self.frame().map(|f| f.background).unwrap_or(0))
     }
 
     /// Build the object list for the current frame from the frame's placed
@@ -395,7 +382,6 @@ impl<'a> Runtime<'a> {
         self.default_layers.clear();
         self.restrict_last.clear();
         self.platform_test = None;
-        self.background_override = None;
         self.ticks = 0;
         let Some(frame) = self.frame() else { return };
         for inst in &frame.instances {
@@ -568,8 +554,6 @@ impl<'a> Runtime<'a> {
             effect_id: def.effect_id,
             effect_params: def.effect_params.clone(),
             platform,
-            angle: 0.0,
-            forced_speed: None,
         })
     }
 
@@ -1036,10 +1020,7 @@ impl<'a> Runtime<'a> {
             // one animation frame every loop, 50 every second loop. Anaconda's
             // Active::update adds the speed to a counter and takes a frame for
             // each full 100 (`while (counter > 100)`).
-            let speed = inst
-                .forced_speed
-                .map(|v| v.max(0))
-                .unwrap_or_else(|| dir.max_speed.max(0) as i32);
+            let speed = dir.max_speed.max(0) as i32;
             if count == 0 || speed <= 0 {
                 continue;
             }
