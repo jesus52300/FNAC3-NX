@@ -341,8 +341,8 @@ impl<'a> Runtime<'a> {
                 let name = self.param_text(&cond.params, 0).unwrap_or_default();
                 self.loop_name.as_deref() == Some(name.as_str())
             }
-            (2, -43) | (2, -42) | (2, -27) | (33, -42) => {
-                let info = (cond.object_info & 0x7fff);
+            (2, -42) | (2, -27) | (33, -42) => {
+                let info = cond.object_info;
                 let index = self.param_index(&cond.params, 0).ok_or(key)?;
                 let (op, b) = self.eval_compare(&cond.params, 1, scope)?;
                 let cands = scope.resolve(self, info);
@@ -365,7 +365,7 @@ impl<'a> Runtime<'a> {
             // Alterable string comparison for Active and Text Blitter: parameter
             // 0 is the string index, parameter 1 holds the operator and text.
             (33, -36) | (2, -36) => {
-                let info = (cond.object_info & 0x7fff);
+                let info = cond.object_info;
                 let index = self.param_index(&cond.params, 0).ok_or(key)?.max(0) as usize;
                 let op = cond
                     .params
@@ -391,7 +391,7 @@ impl<'a> Runtime<'a> {
                 any
             }
             (2, -24) | (2, -25) => {
-                let info = (cond.object_info & 0x7fff);
+                let info = cond.object_info;
                 let flag = self.eval_param_number(&cond.params, 0, scope)? as u32;
                 let want = cond.num == -25;
                 let cands = scope.resolve(self, info);
@@ -407,7 +407,7 @@ impl<'a> Runtime<'a> {
                 any
             }
             (2, -17) | (2, -16) => {
-                let info = (cond.object_info & 0x7fff);
+                let info = cond.object_info;
                 let (op, b) = self.eval_compare(&cond.params, 0, scope)?;
                 let cands = scope.resolve(self, info);
                 let mut keep = Vec::new();
@@ -425,7 +425,7 @@ impl<'a> Runtime<'a> {
                 any
             }
             (2, -14) | (2, -4) => {
-                let info = (cond.object_info & 0x7fff);
+                let info = cond.object_info;
                 let other = self.param_object(&cond.params, 0).ok_or(key)?;
                 let left = scope.resolve(self, info);
                 let right = scope.resolve(self, other);
@@ -451,7 +451,7 @@ impl<'a> Runtime<'a> {
             // AnimationFinished: true during the pass when a finite
             // animation reaches its last frame. It names the animation.
             (2, -2) => {
-                let info = (cond.object_info & 0x7fff);
+                let info = cond.object_info;
                 let want = self.param_index(&cond.params, 0).map(|v| v as u16);
                 let cands = scope.resolve(self, info);
                 let mut keep = Vec::new();
@@ -471,7 +471,7 @@ impl<'a> Runtime<'a> {
             // AnimationPlaying: the instance's current animation is `want`.
             // This is an animation-number test in Fusion, not a stopped test.
             (2, -3) => {
-                let info = (cond.object_info & 0x7fff);
+                let info = cond.object_info;
                 let want = self.param_index(&cond.params, 0).map(|v| v as u16);
                 let cands = scope.resolve(self, info);
                 let mut keep = Vec::new();
@@ -490,7 +490,7 @@ impl<'a> Runtime<'a> {
             }
             // FacingInDirection: parameter is a 32-bit direction mask.
             (2, -8) => {
-                let info = (cond.object_info & 0x7fff);
+                let info = cond.object_info;
                 let mask = self.eval_param_number(&cond.params, 0, scope)? as u32;
                 let cands = scope.resolve(self, info);
                 let mut keep = Vec::new();
@@ -508,7 +508,7 @@ impl<'a> Runtime<'a> {
                 any
             }
             (2, -28) | (2, -29) => {
-                let info = (cond.object_info & 0x7fff);
+                let info = cond.object_info;
                 let want = cond.num == -29;
                 let cands = scope.resolve(self, info);
                 let mut keep = Vec::new();
@@ -604,7 +604,7 @@ impl<'a> Runtime<'a> {
             }
             (7, -81) => {
                 let (op, b) = self.eval_compare(&cond.params, 0, scope)?;
-                let value = self.instance((cond.object_info & 0x7fff)).map(|i| i.counter).unwrap_or(0) as f64;
+                let value = self.instance(cond.object_info).map(|i| i.counter).unwrap_or(0) as f64;
                 compare(value, b, op)
             }
             (-4, -6) => {
@@ -635,7 +635,7 @@ impl<'a> Runtime<'a> {
             // No menu bar and no mouse on the Switch: these stay false.
             (-1, -14) | (-6, -3) => false,
             (2, -1) => {
-                let info = (cond.object_info & 0x7fff);
+                let info = cond.object_info;
                 let (op, b) = self.eval_compare(&cond.params, 0, scope)?;
                 let cands = scope.resolve(self, info);
                 let mut keep = Vec::new();
@@ -649,117 +649,12 @@ impl<'a> Runtime<'a> {
                 scope.restrict(self, info, &keep);
                 any
             }
-            // Number of objects of this type in the frame compared with a value.
-            (2, -32) => {
-                let info = (cond.object_info & 0x7fff);
-                let (op, b) = self.eval_compare(&cond.params, 0, scope)?;
-                compare(self.instances_of(info).len() as f64, b, op)
-            }
-            // Pick one random instance of the object and select it.
-            (2, -34) => {
-                let info = (cond.object_info & 0x7fff);
-                let cands = scope.resolve(self, info);
-                if cands.is_empty() {
-                    false
-                } else {
-                    let idx = self.random_below(cands.len() as f64) as usize;
-                    let h = cands[idx.min(cands.len() - 1)];
-                    scope.restrict(self, info, &[h]);
-                    true
-                }
-            }
-            // RestrictFor: true once, then not again for the given milliseconds.
-            (-1, -4) => {
-                let ms = self.timer_param(&cond.params, scope)?;
-                let key = self.current_event;
-                let now = self.time_ms;
-                let due = match self.restrict_last.get(&key).copied() {
-                    Some(last) => now - last > ms,
-                    None => true,
-                };
-                if due {
-                    self.restrict_last.insert(key, now);
-                }
-                due
-            }
-            // Compare the total number of non-backdrop objects in the frame.
-            (-5, -15) => {
-                let (op, b) = self.eval_compare(&cond.params, 0, scope)?;
-                let count = self
-                    .instances
-                    .iter()
-                    .filter(|i| {
-                        self.object_def(i.object_info)
-                            .map(|d| d.object_type > 1)
-                            .unwrap_or(true)
-                    })
-                    .count();
-                compare(count as f64, b, op)
-            }
-            // Platform.mfx collision-test callbacks. These are only true while
-            // the extension fires its obstacle/platform overlap test.
-            (35, -81) | (35, -82) => {
-                let info = (cond.object_info & 0x7fff);
-                if let Some((h, num)) = self.platform_test {
-                    if num == cond.num
-                        && self.instance(h).map(|i| i.object_info == info).unwrap_or(false)
-                    {
-                        scope.restrict(self, info, &[h]);
-                        true
-                    } else {
-                        false
-                    }
-                } else {
-                    false
-                }
-            }
-            (35, -83) | (35, -84) | (35, -85) | (35, -86) | (35, -87) => {
-                let info = (cond.object_info & 0x7fff);
-                let cands = scope.resolve(self, info);
-                let mut keep = Vec::new();
-                for h in cands {
-                    let Some(p) = self.instance(h).and_then(|i| i.platform.as_ref()) else {
-                        continue;
-                    };
-                    let mut on = match cond.num {
-                        -83 => p.on_ground,
-                        -84 => !p.on_ground && p.y_velocity <= 0.0,
-                        -85 => !p.on_ground && p.y_velocity > 0.0,
-                        -86 => p.paused,
-                        _ => p.x_velocity.abs() > 0.0,
-                    };
-                    if negate {
-                        on = !on;
-                    }
-                    if on {
-                        keep.push(h);
-                    }
-                }
-                let any = !keep.is_empty();
-                scope.restrict(self, info, &keep);
-                any
-            }
             _ => {
                 self.note_missing_condition(key);
                 return Err(missing(key));
             }
         };
-        Ok(if negate
-            && !matches!(
-                (cond.object_type, cond.num),
-                (2, -43)
-                    | (2, -42)
-                    | (2, -27)
-                    | (33, -42)
-                    | (35, -81)
-                    | (35, -82)
-                    | (35, -83)
-                    | (35, -84)
-                    | (35, -85)
-                    | (35, -86)
-                    | (35, -87)
-            )
-        {
+        Ok(if negate && !matches!((cond.object_type, cond.num), (2, -42) | (2, -27) | (33, -42)) {
             !result
         } else {
             result
@@ -792,7 +687,7 @@ impl<'a> Runtime<'a> {
 
     fn do_action(&mut self, action: &Action, scope: &Scope) {
         let key = OpKey { object_type: action.object_type, num: action.num };
-        let info = (action.object_info & 0x7fff);
+        let info = action.object_info;
         let targets = scope.resolve(self, info);
         match (action.object_type, action.num) {
             (2, 31) | (2, 32) | (2, 33) | (33, 31) | (33, 32) | (33, 33) => {
@@ -887,7 +782,7 @@ impl<'a> Runtime<'a> {
                     }
                 }
             }
-            (2, 64) | (7, 64) => {
+            (2, 64) => {
                 let name = self
                     .param_text_eval(&action.params, 0, scope)
                     .unwrap_or_default();
@@ -1077,10 +972,14 @@ impl<'a> Runtime<'a> {
                     self.destroy(h);
                 }
             }
-            (2, 26) | (2, 27) | (7, 26) | (7, 27) => {
-                let visible = action.num == 27;
+            (2, 26) => {
                 for h in targets {
-                    self.set_visible(h, visible);
+                    self.set_visible(h, false);
+                }
+            }
+            (2, 27) => {
+                for h in targets {
+                    self.set_visible(h, true);
                 }
             }
             (2, 17) => {
@@ -1130,7 +1029,7 @@ impl<'a> Runtime<'a> {
             // MoveBehind / MoveInFront: draw the object just behind or in front
             // of the instances of the object parameter, using the draw order (z)
             // within the layer.
-            (2, 59) | (2, 60) | (7, 60) => {
+            (2, 59) | (2, 60) => {
                 let Some(other) = self.param_object(&action.params, 0) else {
                     return;
                 };
@@ -1424,359 +1323,8 @@ impl<'a> Runtime<'a> {
                 self.frame_jump = Some(self.frame_index);
                 self.restart = true;
             }
-            // Layer extension: 32/95 = Sort by Y (Decreasing). Anaconda sorts
-            // the layer's instances by Y ascending in draw order, which puts
-            // objects lower on screen in front.
-            (32, 95) => {
-                for h in targets {
-                    let Some(layer) = self.instance(h).map(|i| i.layer) else {
-                        continue;
-                    };
-                    let mut list: Vec<(i32, usize, u16)> = self
-                        .instances
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, i)| {
-                            i.layer == layer
-                                && self
-                                    .object_def(i.object_info)
-                                    .map(|d| d.object_type > 1)
-                                    .unwrap_or(true)
-                        })
-                        .map(|(idx, i)| (i.y, idx, i.handle))
-                        .collect();
-                    list.sort_by_key(|&(y, idx, _)| (y, idx));
-                    for (rank, (_, _, handle)) in list.into_iter().enumerate() {
-                        if let Some(i) = self.instance_mut(handle) {
-                            i.z = rank as i32;
-                        }
-                    }
-                }
-            }
-            // Platform.mfx actions (game action number = Anaconda index + 80).
-            (35, 80) | (35, 81) => {
-                for h in targets {
-                    if let Some(p) = self.instance_mut(h).and_then(|i| i.platform.as_mut()) {
-                        if action.num == 80 {
-                            p.obstacle_collision = true;
-                        } else {
-                            p.platform_collision = true;
-                        }
-                    }
-                }
-            }
-            (35, 82) => {
-                let Some(other) = self.param_object(&action.params, 0) else {
-                    return;
-                };
-                let target = scope
-                    .resolve(self, other)
-                    .first()
-                    .copied()
-                    .or_else(|| self.instances_of(other).first().copied());
-                for h in targets {
-                    if let Some(p) = self.instance_mut(h).and_then(|i| i.platform.as_mut()) {
-                        p.target = target;
-                    }
-                }
-            }
-            (35, 83) | (35, 84) => {
-                for h in targets {
-                    if let Some(p) = self.instance_mut(h).and_then(|i| i.platform.as_mut()) {
-                        if action.num == 83 {
-                            p.right = true;
-                        } else {
-                            p.left = true;
-                        }
-                    }
-                }
-            }
-            (35, 85) => {
-                for h in targets {
-                    if let Some(i) = self.instance_mut(h) {
-                        if let Some(p) = i.platform.as_mut() {
-                            p.y_velocity = -p.jump_strength;
-                        }
-                    }
-                }
-            }
-            (35, 86) | (35, 87) | (35, 88) | (35, 89) | (35, 90) | (35, 91) | (35, 92)
-            | (35, 93) | (35, 94) | (35, 95) | (35, 99) | (35, 100) | (35, 101) => {
-                let Ok(value) = self.eval_param_number(&action.params, 0, scope) else {
-                    return;
-                };
-                for h in targets {
-                    if let Some(i) = self.instance_mut(h) {
-                        if let Some(p) = i.platform.as_mut() {
-                            match action.num {
-                                86 => p.x_velocity = value,
-                                87 => p.y_velocity = value,
-                                88 => p.max_xv = value,
-                                89 => p.max_yv = value,
-                                90 => p.x_accel = value,
-                                91 => p.x_decel = value,
-                                92 => p.gravity = value,
-                                93 => p.jump_strength = value,
-                                94 => p.jump_hold_height = value,
-                                95 => p.step_up = value,
-                                99 => p.slope_correction = value,
-                                100 => p.add_x_velocity = value,
-                                _ => p.add_y_velocity = value,
-                            }
-                        }
-                    }
-                }
-            }
-            (35, 96) => {
-                for h in targets {
-                    if let Some(i) = self.instance_mut(h) {
-                        if let Some(p) = i.platform.as_mut() {
-                            p.y_velocity -= p.jump_hold_height;
-                        }
-                    }
-                }
-            }
-            (35, 97) | (35, 98) => {
-                let paused = action.num == 97;
-                for h in targets {
-                    if let Some(p) = self.instance_mut(h).and_then(|i| i.platform.as_mut()) {
-                        p.paused = paused;
-                    }
-                }
-            }
             _ => {
                 self.note_missing_action(key);
-            }
-        }
-    }
-
-    // ---------- Platform.mfx movement ----------
-
-    fn platform_move(&mut self, target: u16, dx: i32, dy: i32) {
-        if let Some(i) = self.instance_mut(target) {
-            i.x += dx;
-            i.y += dy;
-        }
-    }
-
-    fn platform_overlaps(&mut self, handle: u16, platform: bool) -> bool {
-        if platform {
-            let jump = self
-                .instance(handle)
-                .and_then(|i| i.platform.as_ref())
-                .map(|p| p.jump_through)
-                .unwrap_or(false);
-            if !jump {
-                return false;
-            }
-        }
-        if let Some(i) = self.instance_mut(handle) {
-            if let Some(p) = &mut i.platform {
-                if platform {
-                    p.platform_collision = false;
-                } else {
-                    p.obstacle_collision = false;
-                }
-            }
-        }
-        self.platform_fire_test(handle, if platform { -82 } else { -81 });
-        self.instance(handle)
-            .and_then(|i| i.platform.as_ref())
-            .map(|p| {
-                if platform {
-                    p.platform_collision
-                } else {
-                    p.obstacle_collision
-                }
-            })
-            .unwrap_or(false)
-    }
-
-    fn platform_fire_test(&mut self, platform_handle: u16, cond_num: i16) {
-        let Some(frame) = self.game.frames.get(self.frame_index) else {
-            return;
-        };
-        let groups: &'a [EventGroup] = &frame.events;
-        let saved_test = self.platform_test;
-        let saved_event = self.current_event;
-        self.platform_test = Some((platform_handle, cond_num));
-        for (index, group) in groups.iter().enumerate() {
-            if self.quit || self.frame_jump.is_some() {
-                break;
-            }
-            if group.flags & 0x4000 != 0 {
-                continue;
-            }
-            if group.group_path.iter().any(|id| !self.group_is_active(*id)) {
-                continue;
-            }
-            let has = group
-                .conditions
-                .iter()
-                .any(|c| c.object_type == 35 && c.num == cond_num);
-            if !has {
-                continue;
-            }
-            self.current_event = index as u64;
-            self.run_event(group);
-        }
-        self.platform_test = saved_test;
-        self.current_event = saved_event;
-    }
-
-    pub fn update_platforms(&mut self) {
-        let handles: Vec<u16> = self
-            .instances
-            .iter()
-            .filter(|i| i.platform.is_some())
-            .map(|i| i.handle)
-            .collect();
-        for handle in handles {
-            let Some(mut st) = self.instance(handle).and_then(|i| i.platform.clone()) else {
-                continue;
-            };
-            let left = st.left;
-            let right = st.right;
-            st.left = false;
-            st.right = false;
-            let target = st.target;
-            if !st.paused {
-                if let Some(th) = target {
-                    if self.instance(th).is_some() {
-                        if right && !left {
-                            st.x_velocity += st.x_accel;
-                        }
-                        if left && !right {
-                            st.x_velocity -= st.x_accel;
-                        }
-                        if st.x_velocity != 0.0
-                            && ((!left && !right) || (left && right))
-                        {
-                            let sign = if st.x_velocity > 0.0 { 1.0 } else { -1.0 };
-                            st.x_velocity -= sign * st.x_decel;
-                            if st.x_velocity <= st.x_decel && st.x_velocity >= -st.x_decel {
-                                st.x_velocity = 0.0;
-                            }
-                        }
-                        let max_xv = st.max_xv;
-                        st.x_velocity = st.x_velocity.max(-max_xv).min(max_xv);
-                        let max_yv = st.max_yv;
-                        st.y_velocity = (st.y_velocity + st.gravity)
-                            .max(-max_yv)
-                            .min(max_yv);
-                        let xv = st.x_velocity + st.add_x_velocity;
-                        let yv = st.y_velocity + st.add_y_velocity;
-                        st.x_move_count += xv.abs();
-                        st.y_move_count += yv.abs();
-                        let xs = if xv > 0.0 {
-                            1
-                        } else if xv < 0.0 {
-                            -1
-                        } else {
-                            0
-                        };
-                        let ys = if yv > 0.0 {
-                            1
-                        } else if yv < 0.0 {
-                            -1
-                        } else {
-                            0
-                        };
-                        let step_up = st.step_up.max(0.0) as i32;
-                        while st.x_move_count > 100.0 {
-                            if xs != 0 && !self.platform_overlaps(handle, false) {
-                                self.platform_move(th, xs, 0);
-                            }
-                            if self.platform_overlaps(handle, false) {
-                                let mut freed = false;
-                                for _ in 0..step_up {
-                                    self.platform_move(th, 0, -1);
-                                    if !self.platform_overlaps(handle, false) {
-                                        freed = true;
-                                        break;
-                                    }
-                                }
-                                if !freed && self.platform_overlaps(handle, false) {
-                                    self.platform_move(th, -xs, step_up);
-                                    st.x_velocity = 0.0;
-                                    st.x_move_count = 0.0;
-                                }
-                            }
-                            st.x_move_count -= 100.0;
-                            if self.instance(th).is_none() {
-                                break;
-                            }
-                        }
-                        while st.y_move_count > 100.0 {
-                            if ys != 0 && !self.platform_overlaps(handle, false) {
-                                self.platform_move(th, 0, ys);
-                                st.on_ground = false;
-                            }
-                            if self.platform_overlaps(handle, false) {
-                                if ys != 0 {
-                                    self.platform_move(th, 0, -ys);
-                                }
-                                if yv > 0.0 {
-                                    st.on_ground = true;
-                                }
-                                st.y_velocity = 0.0;
-                                st.y_move_count = 0.0;
-                            }
-                            if self.platform_overlaps(handle, true) && yv > 0.0 {
-                                if st.through_collision_top {
-                                    self.platform_move(th, 0, -1);
-                                    if !self.platform_overlaps(handle, true) {
-                                        if ys != 0 {
-                                            self.platform_move(th, 0, -ys);
-                                        }
-                                        st.y_velocity = 0.0;
-                                        st.y_move_count = 0.0;
-                                        st.on_ground = true;
-                                    }
-                                    self.platform_move(th, 0, 1);
-                                } else {
-                                    if ys != 0 {
-                                        self.platform_move(th, 0, -ys);
-                                    }
-                                    st.y_velocity = 0.0;
-                                    st.y_move_count = 0.0;
-                                    st.on_ground = true;
-                                }
-                            }
-                            st.y_move_count -= 100.0;
-                            if self.instance(th).is_none() {
-                                break;
-                            }
-                        }
-                        if st.slope_correction > 0.0 && yv >= 0.0 {
-                            let steps = st.slope_correction as i32;
-                            let mut found = false;
-                            for _ in 0..steps {
-                                self.platform_move(th, 0, 1);
-                                if self.platform_overlaps(handle, false) {
-                                    self.platform_move(th, 0, -1);
-                                    st.on_ground = true;
-                                    found = true;
-                                    break;
-                                }
-                            }
-                            if !found {
-                                self.platform_move(th, 0, -steps);
-                            }
-                        }
-                    }
-                }
-            }
-            if let Some(i) = self.instance_mut(handle) {
-                if let Some(p) = &mut i.platform {
-                    p.left = st.left;
-                    p.right = st.right;
-                    p.x_velocity = st.x_velocity;
-                    p.y_velocity = st.y_velocity;
-                    p.x_move_count = st.x_move_count;
-                    p.y_move_count = st.y_move_count;
-                    p.on_ground = st.on_ground;
-                }
             }
         }
     }
@@ -2685,21 +2233,9 @@ pub const IMPLEMENTED_CONDITIONS: &[(i16, i16)] = &[
     (-4, -2),
     (-4, -7),
     (-4, -8),
-    (2, -43),
     (2, -42),
     (2, -27),
-    (2, -32),
-    (2, -34),
     (2, -36),
-    (-1, -4),
-    (-5, -15),
-    (35, -81),
-    (35, -82),
-    (35, -83),
-    (35, -84),
-    (35, -85),
-    (35, -86),
-    (35, -87),
     (2, -24),
     (2, -25),
     (2, -1),
@@ -2744,36 +2280,9 @@ pub const IMPLEMENTED_ACTIONS: &[(i16, i16)] = &[
     (2, 63),
     (2, 64),
     (33, 66),
-    (7, 26),
-    (7, 27),
-    (7, 60),
-    (7, 64),
     (7, 80),
     (7, 81),
     (7, 82),
-    (32, 95),
-    (35, 80),
-    (35, 81),
-    (35, 82),
-    (35, 83),
-    (35, 84),
-    (35, 85),
-    (35, 86),
-    (35, 87),
-    (35, 88),
-    (35, 89),
-    (35, 90),
-    (35, 91),
-    (35, 92),
-    (35, 93),
-    (35, 94),
-    (35, 95),
-    (35, 96),
-    (35, 97),
-    (35, 98),
-    (35, 99),
-    (35, 100),
-    (35, 101),
     (-2, 0),
     (-2, 1),
     (-2, 4),

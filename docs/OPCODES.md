@@ -36,18 +36,12 @@ Conditions:
 | `-4/-7` | timer equals N ms |
 | `-4/-8` | every N ms |
 | `-4/-6` | on timer event |
-| `2/-43`, `2/-42`, `2/-27` | compare alterable value |
+| `2/-42`, `2/-27` | compare alterable value |
 | `2/-24`, `2/-25` | flag off / flag on |
-| `2/-32` | compare number of objects of this type |
-| `2/-34` | pick one random object |
 | `2/-17`, `2/-16` | compare X / compare Y |
 | `2/-1` | compare current animation frame |
 | `2/-14`, `2/-4` | collision / overlapping object |
 | `7/-81` | compare counter value |
-| `-1/-4` | RestrictFor: fire once per N milliseconds |
-| `-5/-15` | compare total non-backdrop object count |
-| `35/-81`, `35/-82` | Platform: obstacle test / jump-through platform test callback |
-| `35/-83` .. `35/-87` | Platform: standing, jumping, falling, movement paused, moving |
 | `-2/-1`, `-2/-8` | Sound: sample not playing / channel not playing |
 
 Actions:
@@ -61,21 +55,12 @@ Actions:
 | `-1/6`, `-1/7` | activate group, deactivate group |
 | `2/1`, `2/2`, `2/3` | set position, X, Y |
 | `2/17`, `2/23` | change animation, set direction |
-| `2/24`, `2/26`, `2/27`, `7/26`, `7/27` | destroy, hide, show (Active and Counter) |
-| `7/60` | counter: move in front of the object parameter |
-| `7/64` | counter: set HWA shader parameter (like `2/64`) |
+| `2/24`, `2/26`, `2/27` | destroy, hide, show |
 | `2/31`, `2/32`, `2/33` | set / add / subtract alterable value |
 | `2/35`, `2/36` | set flag on / off |
 | `2/49` | set alterable string |
 | `2/61` | move to layer |
 | `7/80`, `7/81`, `7/82` | set / add / subtract counter |
-| `32/95` | Layer: sort by Y (Decreasing) |
-| `35/80`, `35/81` | Platform: mark obstacle / jump-through platform overlap |
-| `35/82` | Platform: set controlled object |
-| `35/83`, `35/84` | Platform: hold right / left |
-| `35/85`, `35/96` | Platform: jump / jump in air |
-| `35/86` .. `35/95`, `35/99` .. `35/101` | Platform: set velocity, acceleration, gravity, jump and movement parameters |
-| `35/97`, `35/98` | Platform: pause / start movement |
 | `-2/1` | Sound: stop every sample |
 | `-2/11` | Sound: play a sample on a channel |
 | `-2/12` | Sound: play a looping sample on a channel |
@@ -109,17 +94,10 @@ Timer object: `-4/0` SetTimer sets the value the Timer conditions compare
 (`frame_time_ms - timer_base_ms`, reset to 0 at frame start). `-4/-1` greater,
 `-4/-2` less, `-4/-7` equals and `-4/-8` every use that value.
 
-Object parameters (parameter code 1) carry a flag in bit 15 for global
-objects; event object references use the same bit. The runtime masks bit 15,
-persists those global instances across frames and seeds missing ones from the
-first frame that places them. `param_object` also masks it off, so
+Object parameters (parameter code 1) carry a flag in bit 15 for some tests
+(collision, draw order). `param_object` masks it off, so
 `IsCollision/IsOverlapping 2/-4`/`2/-14` and the draw-order actions resolve
-the right object. `Platform.mfx` reads its nine movement values and two
-collision flags from the object data, fires its `35/-81`/`35/-82` test events
-while moving the controlled object pixel by pixel, and keeps its velocity,
-acceleration, gravity and jump state per platform instance. `Layer.mfx`
-`32/95` sorts the non-backdrop instances of the action's layer by Y for draw
-order.
+the right object.
 
 Object type 7 (counter) draws its digits from the counter block: display type
 1 (numbers), digits `0..9`, `-`, `+`, `.`, `e`, and the zero-pad flag. Object
@@ -128,11 +106,12 @@ using `char_width`, `char_height`, the character map, the sheet offsets and the
 spacing fields.
 
 Still missing and reported at run time: backdrop overlap `2/-23`, background
-collision `2/-13`, LookAt `2/14`, frame background colour `-3/23`, movement
-and speed actions (`2/4`, `2/5`, `2/6`, `2/9`, `2/19`), SetAngle `2/88`,
-ReplaceColor `2/84`, the remaining Text Blitter actions (`33/26`, `33/27`,
-`33/24`, `33/111`, `33/130`..`33/132`), the music and pause sound actions,
-the `kcini` save file persistence and the Box2D extensions.
+collision `2/-13`, compare alterable string `2/-43`, the animation direction
+mask `2/-8`, movement and
+speed actions, the remaining Text Blitter actions (`33/26`, `33/27`,
+`33/24`, `33/111`, `33/130`..`33/132`), counter actions `7/26`, `7/27`,
+`7/60`, `7/64`, the music and pause sound actions, the `Layer` extension, the `kcini` save file
+persistence and the Box2D/Platform extensions.
 
 `type/num` is the pair Fusion stores for each condition and action. The
 counts order the work; the table above lists what the runtime already runs.

@@ -4,42 +4,6 @@ Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`).
 
-## 2026-12-16 — Platform movement, Layer sort, global objects and counters
-
-A larger batch of missed opcodes and extension behaviour is implemented:
-
-- Global objects: event references and object parameters set bit 15
-  (`0x8000`) for global objects (Window Control, Active 3, Text Blitter 6,
-  Black, C Rat counters, Anim Puppet, and others). Conditions, actions and the
-  alterable-value scan now mask `0x7fff`. Global instances persist across
-  frame changes (including their values, strings and position); a global
-  missing in a frame is seeded from the first frame that places it, and its
-  instance handle is remapped when it collides with a frame instance.
-- Platform.mfx (`object_type 35`): reads the nine movement values and two
-  collision flags from the object data, keeps per-instance velocity,
-  acceleration, gravity, jump and pause state, and updates before the event
-  pass like Anaconda's frame update. It moves the controlled object pixel by
-  pixel, fires the `35/-81`/`35/-82` test events during obstacle/platform
-  overlap checks, and supports jump-through platforms and slope correction.
-  Actions `35/80`..`35/101` and conditions `35/-81`..`35/-87` are handled.
-- Layer.mfx `32/95` Sort by Y (Decreasing): sorts non-backdrop instances of
-  the layer by Y for draw order (ascending Y, matching Anaconda's list order).
-- Counter actions `7/26` Hide, `7/27` Show, `7/60` MoveInFront and `7/64`
-  Set effect parameter are handled.
-- Conditions `2/-43` CompareAlterableValue, `2/-32` NumberOfObjects,
-  `2/-34` PickRandom, `-1/-4` RestrictFor and `-5/-15` CompareObjectCount.
-- Headless check: frame 17 (`Candy's Adventure`) for 3 ticks no longer reports
-  any `35/*`, counter, Layer or global-object opcode; only `2/-13`, `2/-23`,
-  expression `-1/31` and actions `2/14`, `-3/23` remain. Frame 13 reports 0
-  missing conditions (only `2/19` and `-1/31`); frame 22 (`Dreamscape 1`) reports
-  only `2/-23`. `cargo build --release` passes.
-- `docs/OPCODES.md` and `PLAN.md` updated. `PACK_VERSION` stays 12, so
-  `game.fnac` is unchanged (MD5 `91720913991123d99ae13a371cb739ff`).
-- Rebuilt `dist/sd/switch/fnac3/fnac3recomp.nro` (725,048 bytes, MD5
-  `07db35565a0e612ce66f967a661ae79d`), title `FNAC3 1216d`.
-- Not checked yet on Switch hardware. Platform movement and controls still need
-  an in-game check.
-
 ## 2026-12-16 — Timer, draw order, global add and string compare
 
 A batch of missing opcodes from the audit is implemented:
