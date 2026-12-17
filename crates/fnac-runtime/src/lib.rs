@@ -229,7 +229,7 @@ pub extern "C" fn fnac_frame_height() -> i32 {
 /// Frame background as 0x00BBGGRR (Fusion colour order).
 #[no_mangle]
 pub extern "C" fn fnac_background() -> u32 {
-    unsafe { state().and_then(|s| s.rt.frame().map(|f| f.background)).unwrap_or(0) }
+    unsafe { state().map(|s| s.rt.background()).unwrap_or(0) }
 }
 
 #[no_mangle]

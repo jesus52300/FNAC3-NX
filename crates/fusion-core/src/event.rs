@@ -70,6 +70,72 @@ fn cos_series(x: f64) -> f64 {
 }
 
 /// `no_std` power: Fusion only uses integer exponents in this game.
+fn floor_f64(x: f64) -> f64 {
+    if !x.is_finite() {
+        return x;
+    }
+    let t = x as i64;
+    let tf = t as f64;
+    if tf > x {
+        (t - 1) as f64
+    } else {
+        tf
+    }
+}
+
+fn atan_series(x: f64) -> f64 {
+    let x2 = x * x;
+    x * (1.0
+        + x2 * (-1.0 / 3.0
+            + x2 * (1.0 / 5.0
+                + x2 * (-1.0 / 7.0
+                    + x2 * (1.0 / 9.0
+                        + x2 * (-1.0 / 11.0 + x2 * (1.0 / 13.0 - x2 / 15.0)))))))
+}
+
+fn atan_rad(z: f64) -> f64 {
+    let a = if z.abs() > 1.0 {
+        core::f64::consts::FRAC_PI_2 - atan_small(1.0 / z.abs())
+    } else {
+        atan_small(z.abs())
+    };
+    if z < 0.0 {
+        -a
+    } else {
+        a
+    }
+}
+
+fn atan_small(z: f64) -> f64 {
+    if z > 0.414_213_562_373_095_03 {
+        core::f64::consts::FRAC_PI_4 + atan_series((z - 1.0) / (z + 1.0))
+    } else {
+        atan_series(z)
+    }
+}
+
+fn atan2_degrees(dy: f64, dx: f64) -> f64 {
+    let rad = if dx > 0.0 {
+        atan_rad(dy / dx)
+    } else if dx < 0.0 {
+        atan_rad(dy / dx) + if dy >= 0.0 { core::f64::consts::PI } else { -core::f64::consts::PI }
+    } else if dy > 0.0 {
+        core::f64::consts::FRAC_PI_2
+    } else if dy < 0.0 {
+        -core::f64::consts::FRAC_PI_2
+    } else {
+        0.0
+    };
+    rad * 180.0 / core::f64::consts::PI
+}
+
+/// Anaconda `direction_from`: 0 is right, 8 up, 16 left, 24 down.
+fn direction_from(x1: f64, y1: f64, x2: f64, y2: f64) -> u16 {
+    let value = atan2_degrees(y2 - y1, x2 - x1) / -11.25;
+    let dir = value as i32;
+    dir.rem_euclid(32) as u16
+}
+
 fn pow(base: f64, exp: f64) -> f64 {
     let ax = if exp < 0.0 { -exp } else { exp };
     if ax > 64.0 || (ax as i64 as f64) != ax {
@@ -696,6 +762,25 @@ impl<'a> Runtime<'a> {
                     .count();
                 compare(count as f64, b, op)
             }
+            // IsOverlappingBackground (2/-23) and OnBackgroundCollision
+            // (2/-13): the Active's collision box overlaps a solid/platform
+            // backdrop on the same layer. Fusion's background obstacles live
+            // on the instance layer; ladders and non-obstacle backdrops do not
+            // count here in this game (only obstacle flags 0 and 1 are used).
+            (2, -23) | (2, -13) => {
+                let info = cond.object_info & 0x7fff;
+                let cands = scope.resolve(self, info);
+                let mut keep = Vec::new();
+                for h in cands {
+                    let hit = self.overlaps_background(h);
+                    if hit != negate {
+                        keep.push(h);
+                    }
+                }
+                let any = !keep.is_empty();
+                scope.restrict(self, info, &keep);
+                any
+            }
             // Platform.mfx collision-test callbacks. These are only true while
             // the extension fires its obstacle/platform overlap test.
             (35, -81) | (35, -82) => {
@@ -750,6 +835,8 @@ impl<'a> Runtime<'a> {
                 (2, -43)
                     | (2, -42)
                     | (2, -27)
+                    | (2, -23)
+                    | (2, -13)
                     | (33, -42)
                     | (35, -81)
                     | (35, -82)
@@ -1033,14 +1120,116 @@ impl<'a> Runtime<'a> {
                     self.set_direction(h, dir);
                 }
             }
+            // 2/88 SetAngle: rotation angle in degrees. Stored on the instance;
+            // the renderer does not rotate sprites yet.
+            (2, 88) => {
+                let Ok(value) = self.eval_param_number(&action.params, 0, scope) else {
+                    return;
+                };
+                for h in targets {
+                    if let Some(i) = self.instance_mut(h) {
+                        i.angle = value as f32;
+                    }
+                }
+            }
+            // 2/14 LookAt: face the first instance of the position parameter's
+            // parent object, adding the position offset and optional action
+            // point (flag bit 1). Direction uses Fusion's 32-way convention.
+            (2, 14) => {
+                let Some(param) = action
+                    .params
+                    .iter()
+                    .find(|p| p.code == 16)
+                    .or_else(|| action.params.first())
+                else {
+                    return;
+                };
+                let ints = &param.ints;
+                if ints.len() < 4 {
+                    return;
+                }
+                let parent_raw = ints[0];
+                let (base_x, base_y) = if parent_raw == -1 || parent_raw == 0xFFFF {
+                    (0, 0)
+                } else {
+                    let parent = (parent_raw as u16) & 0x7fff;
+                    let Some(ph) = scope.resolve(self, parent).first().copied() else {
+                        return;
+                    };
+                    let Some(pinst) = self.instance(ph) else {
+                        return;
+                    };
+                    let action_point = (ints[1] as u16) & 0x02 != 0;
+                    if action_point {
+                        let (ax, ay) = self
+                            .game
+                            .images
+                            .get(pinst.image as usize)
+                            .map(|img| (img.action_x as i32, img.action_y as i32))
+                            .unwrap_or((0, 0));
+                        (pinst.x + ax, pinst.y + ay)
+                    } else {
+                        (pinst.x, pinst.y)
+                    }
+                };
+                let dest_x = ints[2] as f64 + base_x as f64;
+                let dest_y = ints[3] as f64 + base_y as f64;
+                for h in targets {
+                    let Some(inst) = self.instance(h) else { continue };
+                    let dir = direction_from(
+                        inst.x as f64,
+                        inst.y as f64,
+                        dest_x as f64,
+                        dest_y as f64,
+                    );
+                    self.set_direction(h, dir);
+                }
+            }
+            // -3/23 SetFrameBackgroundColor: the parameter stores R,G,B as
+            // the first three bytes; the renderer wants 0x00BBGGRR.
+            (-3, 23) => {
+                if let Some(p) = action
+                    .params
+                    .iter()
+                    .find(|p| p.code == 24)
+                    .or_else(|| action.params.first())
+                {
+                    if p.raw.len() >= 3 {
+                        let r = p.raw[0] as u32;
+                        let g = p.raw[1] as u32;
+                        let b = p.raw[2] as u32;
+                        self.background_override = Some(r | (g << 8) | (b << 16));
+                    }
+                }
+            }
+            // 2/19 ForceSpeed: override the animation playback speed until
+            // 2/22 RestoreSpeed. Anaconda's Active.force_speed drives the
+            // animation counter, not movement.
+            (2, 19) => {
+                let Ok(value) = self.eval_param_number(&action.params, 0, scope) else {
+                    return;
+                };
+                for h in targets {
+                    if let Some(i) = self.instance_mut(h) {
+                        i.forced_speed = Some(value as i32);
+                    }
+                }
+            }
             // RestoreAnimation / RestoreDirection / RestoreSpeed.
-            (2, 20) | (2, 21) | (2, 22) => {
+            (2, 20) | (2, 21) => {
                 for h in targets {
                     if let Some(i) = self.instance_mut(h) {
                         i.anim_stopped = false;
                         i.force_frame = false;
                     }
                     self.sync_image(h);
+                }
+            }
+            (2, 22) => {
+                for h in targets {
+                    if let Some(i) = self.instance_mut(h) {
+                        i.forced_speed = None;
+                    }
                 }
             }
             // BringToFront / BringToBack inside the current layer.
@@ -1900,6 +2089,11 @@ impl<'a> Runtime<'a> {
         // argument with `next_argument()`, which is a nested expression that
         // ends at the closing parenthesis.
         match item.num {
+            31 => {
+                let arg = self.eval_expr(items, pos, scope, 0)?;
+                Self::skip_close(items, pos);
+                Ok(floor_f64(arg))
+            }
             10 => {
                 let arg = self.eval_expr(items, pos, scope, 0)?;
                 Self::skip_close(items, pos);
@@ -1939,6 +2133,20 @@ impl<'a> Runtime<'a> {
                 Ok((args[0] as i64 as f64)
                     + (args[1] as i64 as f64) * 256.0
                     + (args[2] as i64 as f64) * 65536.0)
+            }
+            // Min(a,b) and Max(a,b): two nested arguments separated by a comma.
+            40 | 41 => {
+                let a = self.eval_expr(items, pos, scope, 0)?;
+                if Self::consume_comma(items, pos) {
+                    let b = self.eval_expr(items, pos, scope, 0)?;
+                    Self::skip_close(items, pos);
+                    Ok(if item.num == 40 {
+                        if a > b { b } else { a }
+                    } else if a > b { a } else { b })
+                } else {
+                    Self::skip_close(items, pos);
+                    Ok(a)
+                }
             }
             // Opening parenthesis: the group ends at its closing parenthesis.
             -1 => {
@@ -2068,6 +2276,7 @@ impl<'a> Runtime<'a> {
                     27 => Ok(inst.alpha as f64),
                     40 => Ok(inst.width as f64),
                     41 => Ok(inst.height as f64),
+                    83 => Ok(inst.angle as f64),
                     80 => Ok(inst.counter as f64),
                     81 => Ok(inst.scale_x as f64),
                     _ => Err(key),
@@ -2601,13 +2810,56 @@ impl<'a> Runtime<'a> {
         self.sync_image(handle);
     }
 
+    fn instance_rect(&self, handle: u16) -> Option<(i32, i32, i32, i32)> {
+        let inst = self.instance(handle)?;
+        let left = inst.x - inst.offset_x;
+        let top = inst.y - inst.offset_y;
+        Some((left, top, left + inst.width, top + inst.height))
+    }
+
     fn overlaps(&self, a: u16, b: u16) -> bool {
-        let (Some(ia), Some(ib)) = (self.instance(a), self.instance(b)) else {
+        let (Some(ra), Some(rb)) = (self.instance_rect(a), self.instance_rect(b)) else {
             return false;
         };
-        let (al, at) = ((ia.x - ia.offset_x), (ia.y - ia.offset_y));
-        let (bl, bt) = ((ib.x - ib.offset_x), (ib.y - ib.offset_y));
-        al < bl + ib.width && bl < al + ia.width && at < bt + ib.height && bt < at + ia.height
+        ra.0 < rb.2 && rb.0 < ra.2 && ra.1 < rb.3 && rb.1 < ra.3
+    }
+
+    /// Background overlap test for Active 2/-23 (IsOverlappingBackground) and
+    /// 2/-13 (OnBackgroundCollision). Backdrops with obstacle flag 1 (solid) or
+    /// 2 (platform) on the same layer are obstacles; flag 0 draws only.
+    fn overlaps_background(&self, handle: u16) -> bool {
+        let Some(inst) = self.instance(handle) else {
+            return false;
+        };
+        let al = inst.x - inst.offset_x;
+        let at = inst.y - inst.offset_y;
+        let ar = al + inst.width;
+        let ab = at + inst.height;
+        for other in &self.instances {
+            if other.handle == handle || other.layer != inst.layer {
+                continue;
+            }
+            let Some(def) = self.object_def(other.object_info) else {
+                continue;
+            };
+            if def.object_type > 1 {
+                continue;
+            }
+            let Some(bd) = &def.backdrop else { continue };
+            if bd.obstacle == 0 {
+                continue;
+            }
+            let bl = other.x - other.offset_x;
+            let bt = other.y - other.offset_y;
+            if al < bl + other.width
+                && bl < ar
+                && at < bt + other.height
+                && bt < ab
+            {
+                return true;
+            }
+        }
+        false
     }
 
     fn note_missing_condition(&mut self, key: OpKey) {
@@ -2688,6 +2940,8 @@ pub const IMPLEMENTED_CONDITIONS: &[(i16, i16)] = &[
     (2, -43),
     (2, -42),
     (2, -27),
+    (2, -23),
+    (2, -13),
     (2, -32),
     (2, -34),
     (2, -36),
@@ -2729,6 +2983,8 @@ pub const IMPLEMENTED_ACTIONS: &[(i16, i16)] = &[
     (2, 3),
     (2, 17),
     (2, 23),
+    (2, 19),
+    (2, 22),
     (2, 24),
     (2, 26),
     (2, 27),
@@ -2743,6 +2999,9 @@ pub const IMPLEMENTED_ACTIONS: &[(i16, i16)] = &[
     (2, 61),
     (2, 63),
     (2, 64),
+    (2, 88),
+    (2, 14),
+    (-3, 23),
     (33, 66),
     (7, 26),
     (7, 27),
