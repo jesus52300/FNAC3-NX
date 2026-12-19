@@ -4,6 +4,31 @@ Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`).
 
+## 2026-12-19 — Ini save file persistence (`kcini`)
+
+`kcini.mfx` was memory only, so progress and unlocks were lost on exit. The
+Ini object state now serializes to a Windows-style INI file and loads back.
+
+- `Runtime` (`crates/fusion-core/src/vm.rs`) gained `ini_text`, `ini_load` and
+  an `ini_dirty` flag set whenever the game writes a value. Groups and keys
+  stay case-insensitive. Blank lines and `;`/`#` comments are ignored on load.
+- `fnac-runtime` exposes `fnac_ini_load`, `fnac_ini_text`, `fnac_ini_dirty`
+  and `fnac_ini_clear_dirty` to the C frontend.
+- `nro/source/main.cpp` saves to `fivecandys3.ini` next to `game.fnac`. The
+  game uses only file `fivecandys3` and group `fivecandys3` (every `34/86` and
+  `34/80` use in the EXE). The file loads before the first tick, saves when a
+  value changes (throttled to every 30 ticks) and on exit. A write goes to a
+  `.tmp` file first, then `rename`, so a crash cannot leave a half-written
+  save.
+- Headless check on the real EXE, frame 0 (`Start`) for 3 ticks: the run
+  writes `warning=...` and `Vsync=1`; a second run with `--ini-load` reads both
+  values back. Added headless options `--ini-load` and `--ini-save` to
+  `fnac-decompile`.
+- `docs/OPCODES.md`, `PLAN.md` and `README.md` updated. `PACK_VERSION` stays
+  12, so `game.fnac` is unchanged.
+- Rebuilt `dist/sd/switch/fnac3/fnac3recomp.nro`, title `FNAC3 1216f`.
+- Not checked yet on Switch hardware.
+
 ## 2026-12-16 — Timer, draw order, global add and string compare
 
 A batch of missing opcodes from the audit is implemented:

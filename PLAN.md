@@ -92,12 +92,24 @@ and the night sounds follow the event data.
 
 ## Third change: save file
 
+**State: implemented, hardware check open.** `Runtime` now serializes and
+parses the Ini object state (`ini_text`, `ini_load`). The Switch frontend loads
+`fivecandys3.ini` from next to `game.fnac` before the first tick and saves it
+when the game changes a value (throttled to every 30 ticks) and on exit. A
+write goes to a `.tmp` file first, then rename. The game uses only file
+`fivecandys3` and group `fivecandys3`; a missing file leaves the in-memory
+defaults unchanged.
+
 1. Match `kcini` group, key and value behaviour, including default values.
 2. Write to the SD card in a Switch-safe way: temporary file, then rename.
 3. Keep the PC `.ini` format out of the repository and out of the NRO.
 
 **Done when:** progress, unlocks and settings survive a restart, and a missing
 file gives the same defaults as the original.
+
+**Checked so far:** host round-trip on frame 0 (`Start`): the run writes
+`warning` and `Vsync=1`, and a second run loads both values back. Not yet
+checked on Switch hardware.
 
 ## Later work
 

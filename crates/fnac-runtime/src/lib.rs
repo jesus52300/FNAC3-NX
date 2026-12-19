@@ -331,3 +331,50 @@ pub extern "C" fn fnac_quit_requested() -> i32 {
 pub extern "C" fn fnac_instance_count() -> i32 {
     unsafe { state().map(|s| s.rt.instances.len() as i32).unwrap_or(0) }
 }
+
+/// Load the Ini object data (kcini.mfx) from an INI file. The frontend reads
+/// the file and calls this after `fnac_init`. Invalid UTF-8 is ignored.
+#[no_mangle]
+pub extern "C" fn fnac_ini_load(data: *const u8, len: usize) {
+    let Some(s) = (unsafe { state() }) else { return };
+    if data.is_null() || len == 0 {
+        return;
+    }
+    let bytes = unsafe { core::slice::from_raw_parts(data, len) };
+    if let Ok(text) = core::str::from_utf8(bytes) {
+        s.rt.ini_load(text);
+        let msg = alloc::format!("ini loaded {} values", s.rt.ini_values.len());
+        boot_note(&msg);
+    }
+}
+
+/// 1 when the game changed an Ini value since the last save.
+#[no_mangle]
+pub extern "C" fn fnac_ini_dirty() -> i32 {
+    unsafe {
+        state()
+            .map(|s| if s.rt.ini_dirty { 1 } else { 0 })
+            .unwrap_or(0)
+    }
+}
+
+/// Serialize the Ini object state into `out`. Returns the full byte length.
+/// When `cap` is too small nothing is written; call again with the size.
+#[no_mangle]
+pub extern "C" fn fnac_ini_text(out: *mut u8, cap: usize) -> usize {
+    let Some(s) = (unsafe { state() }) else { return 0 };
+    let text = s.rt.ini_text();
+    let bytes = text.as_bytes();
+    if !out.is_null() && cap >= bytes.len() {
+        unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len()) };
+    }
+    bytes.len()
+}
+
+/// The frontend wrote the file: clear the dirty flag.
+#[no_mangle]
+pub extern "C" fn fnac_ini_clear_dirty() {
+    if let Some(s) = unsafe { state() } {
+        s.rt.ini_dirty = false;
+    }
+}

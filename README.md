@@ -30,7 +30,7 @@ The runtime side is a working recompilation core, not a finished game.
 | deko3d renderer | **Works in Eden:** textures, sprite batching, layers, ink add/subtract, virtual mouse. The current runtime is not yet tested on hardware. |
 | Menu | **Partial.** Frame 4 loads, page creation, alpha and Text Blitter text run. Most other Text Blitter actions and the final layer effects are still missing. |
 | Audio | **Data ready, playback not written.** `sounds.fnac` holds the 138 samples (20 MB), the event engine tracks what plays and for how long, and the Switch frontend still needs the Ogg decoder and `audout` output. |
-| Full game | **No.** The main blockers are Text Blitter, audio, movement/physics and `kcini` file persistence. |
+| Full game | **No.** The main blockers are Text Blitter, movement/physics and the remaining extension opcodes. |
 
 ## Completion report
 
@@ -54,7 +54,7 @@ game systems built on top of it.
 | 8 | Counter digits and Text Blitter | 🟨 partial: counter digits and text draw; 2 of the used `33/*` text actions run |
 | 9 | Audio: OGG decode, mixer and sound actions | 🟨 partial: `sounds.fnac` and sample state done, no Ogg decoder or `audout` yet |
 | 10 | Movement, Layer, Platform and Box2D objects | 🔲 not started |
-| 11 | `kcini` save file persistence | 🟨 memory only |
+| 11 | `kcini` save file persistence | ✅ done |
 | 12 | Menu 1:1: text, pages, stars and effects | 🟨 partial |
 | 13 | Night gameplay 1:1: cameras, doors, power, scares | 🟨 partial |
 | 14 | Current runtime on real Switch hardware | 🔲 not started |

@@ -105,13 +105,20 @@ type 33 (Text Blitter) draws its glyphs from the object's own glyph sheet,
 using `char_width`, `char_height`, the character map, the sheet offsets and the
 spacing fields.
 
+Ini object (`kcini.mfx`): actions `34/86` (set file), `34/80`/`34/93` (set
+group), `34/87` (set value), `34/89` (set string) and expression `34/82` (get
+value). Every `34/86` and `34/80` use in the game passes `fivecandys3`. On the
+Switch the frontend loads `fivecandys3.ini` from next to `game.fnac` before the
+first tick and saves it through a temporary file and rename when a value
+changes or on exit.
+
 Still missing and reported at run time: backdrop overlap `2/-23`, background
 collision `2/-13`, compare alterable string `2/-43`, the animation direction
 mask `2/-8`, movement and
 speed actions, the remaining Text Blitter actions (`33/26`, `33/27`,
 `33/24`, `33/111`, `33/130`..`33/132`), counter actions `7/26`, `7/27`,
-`7/60`, `7/64`, the music and pause sound actions, the `Layer` extension, the `kcini` save file
-persistence and the Box2D/Platform extensions.
+`7/60`, `7/64`, the music and pause sound actions, the `Layer` extension and
+the Box2D/Platform extensions.
 
 `type/num` is the pair Fusion stores for each condition and action. The
 counts order the work; the table above lists what the runtime already runs.

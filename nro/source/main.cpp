@@ -82,6 +82,10 @@ void fnac_mouse_button(int32_t button, int32_t down);
 size_t fnac_sprites(FnacSprite* out, size_t cap);
 int32_t fnac_instance_count(void);
 int32_t fnac_quit_requested(void);
+void fnac_ini_load(const uint8_t* data, size_t len);
+int32_t fnac_ini_dirty(void);
+size_t fnac_ini_text(uint8_t* out, size_t cap);
+void fnac_ini_clear_dirty(void);
 }
 
 // Windows virtual key codes the game checks in its own events.
@@ -255,6 +259,85 @@ extern "C" void fnac_boot_note(const char* msg, size_t len) {
     if (len > 400) len = 400;
     fprintf(g_log, "rust: %.*s\n", (int)len, msg);
     fflush(g_log);
+}
+
+// Save file for the game's Ini object (kcini.mfx). The game uses the file
+// name "fivecandys3" and group "fivecandys3" (every 34/86 and 34/80 use in the
+// EXE), and the Windows Ini object appends ".ini". The file lives next to
+// game.fnac so it follows the SD card folder.
+static char g_save_path[600];
+
+static void ini_set_save_path(const char* game_path) {
+    const char* slash = strrchr(game_path, '/');
+    if (!slash) return;
+    size_t dirlen = (size_t)(slash - game_path + 1);
+    if (dirlen + 16 > sizeof(g_save_path)) return;
+    memcpy(g_save_path, game_path, dirlen);
+    g_save_path[dirlen] = 0;
+    strncat(g_save_path, "fivecandys3.ini", sizeof(g_save_path) - dirlen - 1);
+}
+
+static void ini_load_file(void) {
+    if (!g_save_path[0]) return;
+    FILE* f = fopen(g_save_path, "rb");
+    if (!f) {
+        boot_log("ini missing", 0);
+        return;
+    }
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (n <= 0 || n > 1024 * 1024) {
+        fclose(f);
+        boot_log("ini bytes", n);
+        return;
+    }
+    void* buf = malloc((size_t)n);
+    if (!buf) {
+        fclose(f);
+        return;
+    }
+    if (fread(buf, 1, (size_t)n, f) == (size_t)n) {
+        fnac_ini_load((const uint8_t*)buf, (size_t)n);
+        boot_log("ini loaded bytes", n);
+    }
+    free(buf);
+    fclose(f);
+}
+
+// Write the save file to a temporary file first, then rename it into place.
+// An interrupted write cannot leave a half-written save file.
+static void ini_save_file(void) {
+    if (!g_save_path[0] || !fnac_ini_dirty()) return;
+    size_t n = fnac_ini_text(NULL, 0);
+    if (n == 0) {
+        fnac_ini_clear_dirty();
+        return;
+    }
+    uint8_t* buf = (uint8_t*)malloc(n);
+    if (!buf) return;
+    n = fnac_ini_text(buf, n);
+    char tmp[620];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", g_save_path);
+    FILE* f = fopen(tmp, "wb");
+    bool ok = false;
+    if (f) {
+        ok = fwrite(buf, 1, n, f) == n;
+        fflush(f);
+        fclose(f);
+    }
+    free(buf);
+    if (!ok) {
+        boot_log("ini write failed", 0);
+        return;
+    }
+    remove(g_save_path);
+    if (rename(tmp, g_save_path) == 0) {
+        fnac_ini_clear_dirty();
+        boot_log("ini saved bytes", (long)n);
+    } else {
+        boot_log("ini rename failed", 0);
+    }
 }
 
 // Diag mode: with sdmc:/switch/fnac3/diag.txt on the card the program prints
@@ -772,6 +855,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     boot_log("game.fnac found", 0);
+    ini_set_save_path(path);
     size_t game_size = 0;
     void* game_data = read_all(game_file, &game_size);
     fclose(game_file);
@@ -836,6 +920,9 @@ int main(int argc, char** argv) {
         fail(msg, fnac_init_error());
         return 1;
     }
+    // Load the save file before the first tick, so the frame's start events
+    // see the saved values.
+    ini_load_file();
 
     // Sound bank: the game's own Ogg samples. A missing file leaves the game
     // silent instead of stopping it.
@@ -971,6 +1058,9 @@ int main(int argc, char** argv) {
         fnac_tick();
         audio_update();
         ticks++;
+        // Save soon after the game changes an Ini value. Throttle the SD write
+        // so a burst of menu changes does not write every tick.
+        if (fnac_ini_dirty() && (ticks % 30 == 0)) ini_save_file();
         if (ticks == 1) boot_log("first tick", (long)fnac_instance_count());
         if (fnac_quit_requested()) break;
         build_frame_view();
@@ -1088,6 +1178,7 @@ int main(int argc, char** argv) {
         }
     }
 
+    ini_save_file();
     dkQueueWaitIdle(g_queue);
     free_pending();
     dkQueueDestroy(g_queue);

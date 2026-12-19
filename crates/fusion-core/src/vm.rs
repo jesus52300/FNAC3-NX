@@ -179,12 +179,14 @@ pub struct Runtime<'a> {
     pub missing_conditions: Vec<OpKey>,
     pub missing_actions: Vec<OpKey>,
     pub missing_expressions: Vec<OpKey>,
-    /// Ini object state (kcini.mfx). Kept in memory for now; the file is not
-    /// written on the Switch yet. Group names and keys are case-insensitive
-    /// like the Windows profile API.
+    /// Ini object state (kcini.mfx). The frontend loads and saves the file;
+    /// group names and keys are case-insensitive like the Windows profile API.
     pub ini_file: String,
     pub ini_group: String,
     pub ini_values: Vec<(String, String, String)>,
+    /// True after the game changes an Ini value, so the frontend knows to
+    /// write the file again.
+    pub ini_dirty: bool,
     pub keys_down: [bool; 256],
     pub keys_pressed: [bool; 256],
     prev_keys_down: [bool; 256],
@@ -278,6 +280,7 @@ impl<'a> Runtime<'a> {
             ini_file: String::new(),
             ini_group: String::new(),
             ini_values: Vec::new(),
+            ini_dirty: false,
             keys_down,
             keys_pressed: [false; 256],
             prev_keys_down: [false; 256],
@@ -1009,6 +1012,7 @@ impl<'a> Runtime<'a> {
     }
 
     pub fn ini_set_in(&mut self, group: &str, key: &str, value: &str) {
+        self.ini_dirty = true;
         if let Some(e) = self.ini_values.iter_mut().find(|(g, k, _)| {
             g.eq_ignore_ascii_case(group) && k.eq_ignore_ascii_case(key)
         }) {
@@ -1018,6 +1022,58 @@ impl<'a> Runtime<'a> {
         }
         self.ini_values
             .push((group.into(), key.into(), value.into()));
+    }
+
+    /// Serialize the Ini object state as a Windows-style INI file. Groups keep
+    /// the order they first appeared in; keys keep their insertion order.
+    pub fn ini_text(&self) -> String {
+        let mut out = String::new();
+        let mut groups: Vec<&str> = Vec::new();
+        for (g, _, _) in &self.ini_values {
+            if !groups.iter().any(|x| x.eq_ignore_ascii_case(g)) {
+                groups.push(g.as_str());
+            }
+        }
+        for group in groups {
+            out.push('[');
+            out.push_str(group);
+            out.push_str("]\r\n");
+            for (g, k, v) in &self.ini_values {
+                if g.eq_ignore_ascii_case(group) {
+                    out.push_str(k);
+                    out.push('=');
+                    out.push_str(v);
+                    out.push_str("\r\n");
+                }
+            }
+        }
+        out
+    }
+
+    /// Load an INI-style file into the Ini object state. Blank lines and lines
+    /// that start with `;` or `#` are ignored. Does not mark the state dirty.
+    pub fn ini_load(&mut self, text: &str) {
+        let mut group = String::new();
+        for raw in text.split('\n') {
+            let line = raw.strip_suffix('\r').unwrap_or(raw);
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with(';') || trimmed.starts_with('#') {
+                continue;
+            }
+            if trimmed.len() >= 2 && trimmed.starts_with('[') && trimmed.ends_with(']') {
+                group = String::from(trimmed[1..trimmed.len() - 1].trim());
+                continue;
+            }
+            if let Some(eq) = trimmed.find('=') {
+                let key = trimmed[..eq].trim();
+                let value = &trimmed[eq + 1..];
+                let value = value.strip_prefix(' ').unwrap_or(value);
+                if !key.is_empty() {
+                    self.ini_set_in(&group, key, value);
+                }
+            }
+        }
+        self.ini_dirty = false;
     }
 
     pub fn object_def(&self, object_info: u16) -> Option<&'a ObjectDef> {

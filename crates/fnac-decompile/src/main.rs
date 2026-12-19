@@ -31,6 +31,8 @@ Options:
   --type <text>     Headless test: press these keys from tick 20, one per tick
   --type-at <n>     Tick to start typing (default: 20)
   --key-gap <n>     Ticks between keys while typing (default: 2)
+  --ini-load <file> Headless test: load this INI file into the Ini object first
+  --ini-save <file> Headless test: write the Ini object state to this file after the run
   --ir-only         Do not write images or sounds
   -h, --help        Show this help"
     );
@@ -50,6 +52,8 @@ fn main() -> ExitCode {
     let mut typed = String::new();
     let mut type_at: u64 = 20;
     let mut key_gap: u64 = 2;
+    let mut ini_load: Option<PathBuf> = None;
+    let mut ini_save: Option<PathBuf> = None;
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -110,6 +114,12 @@ fn main() -> ExitCode {
                     .and_then(|v| v.parse::<u64>().ok())
                     .filter(|v| *v > 1)
                     .unwrap_or_else(|| usage());
+            }
+            "--ini-load" => {
+                ini_load = Some(PathBuf::from(args.next().unwrap_or_else(|| usage())));
+            }
+            "--ini-save" => {
+                ini_save = Some(PathBuf::from(args.next().unwrap_or_else(|| usage())));
             }
             "--ir-only" => {
                 opts.want_images = false;
@@ -200,6 +210,15 @@ fn main() -> ExitCode {
     }
     if let Some(ticks) = run_ticks {
         let mut rt = fusion_core::vm::Runtime::new(&game);
+        if let Some(path) = &ini_load {
+            match fs::read_to_string(path) {
+                Ok(text) => {
+                    rt.ini_load(&text);
+                    println!("ini load:  {} values from {}", rt.ini_values.len(), path.display());
+                }
+                Err(e) => eprintln!("warning: cannot read {}: {}", path.display(), e),
+            }
+        }
         if start_frame >= game.frames.len() {
             eprintln!("error: frame {} does not exist", start_frame);
             return ExitCode::FAILURE;
@@ -251,6 +270,13 @@ fn main() -> ExitCode {
         let n = rt.collect_sprites(&mut sprites);
         println!("sprites:   {}", n);
         println!("sounds:    {} playing ({} plays requested)", rt.channels.len(), rt.sound_plays.len());
+        println!("ini:       {} values (dirty {})", rt.ini_values.len(), rt.ini_dirty);
+        if let Some(path) = &ini_save {
+            match fs::write(path, rt.ini_text()) {
+                Ok(()) => println!("ini save:  {} values to {}", rt.ini_values.len(), path.display()),
+                Err(e) => eprintln!("warning: cannot write {}: {}", path.display(), e),
+            }
+        }
         if std::env::var_os("FNAC_DEBUG_TIMERS").is_some() {
             println!("timers:    {:?}", rt.timers);
             println!("groups:    {:?}", rt.group_active);
