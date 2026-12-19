@@ -51,9 +51,9 @@ game systems built on top of it.
 | 5 | Event VM core: values, flags, groups, timers, picking, creation, mouse | ✅ done |
 | 6 | deko3d NRO in Eden, data error screen | ✅ done |
 | 7 | Full data audit and truthful gap report | ✅ done |
-| 8 | Counter digits and Text Blitter | 🟨 partial: counter digits and text draw; 2 of the used `33/*` text actions run |
+| 8 | Counter digits and Text Blitter | 🟨 partial: counter digits and text draw; text actions `33/80`, `33/129`, `33/66`, `33/111` and generic `33/24`..`33/27` run; animation actions `33/130`..`33/132` open |
 | 9 | Audio: OGG decode, mixer and sound actions | 🟨 partial: `sounds.fnac` and sample state done, no Ogg decoder or `audout` yet |
-| 10 | Movement, Layer, Platform and Box2D objects | 🔲 not started |
+| 10 | Movement, Layer, Platform and Box2D objects | 🟨 partial: generic Counter/Text Blitter actions and Layer `32/95` sort by Y done; movement, Platform and Box2D open |
 | 11 | `kcini` save file persistence | ✅ done |
 | 12 | Menu 1:1: text, pages, stars and effects | 🟨 partial |
 | 13 | Night gameplay 1:1: cameras, doors, power, scares | 🟨 partial |

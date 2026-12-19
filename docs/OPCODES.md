@@ -55,7 +55,9 @@ Actions:
 | `-1/6`, `-1/7` | activate group, deactivate group |
 | `2/1`, `2/2`, `2/3` | set position, X, Y |
 | `2/17`, `2/23` | change animation, set direction |
-| `2/24`, `2/26`, `2/27` | destroy, hide, show |
+| `2/24`, `2/26`, `2/27`, `7/24`, `7/26`, `7/27`, `33/24`, `33/26`, `33/27` | destroy, hide, show (generic actions for Active, Counter and Text Blitter) |
+| `2/60`, `7/60` | move in front of the object parameter |
+| `2/64`, `7/64` | set effect parameter |
 | `2/31`, `2/32`, `2/33` | set / add / subtract alterable value |
 | `2/35`, `2/36` | set flag on / off |
 | `2/49` | set alterable string |
@@ -72,7 +74,8 @@ Actions:
 | `33/80` | Text Blitter: set text |
 | `33/129` | Text Blitter: append text |
 | `33/66` | Text Blitter: set text colour (value from `RGB(r,g,b)`) |
-| `7/24` | counter: clear timer (recorded, no state change) |
+| `33/111` | Text Blitter: word wrapping set on (ACE 31 + 80) |
+| `32/95` | Layer: sort by Y (decreasing) (ACE 15 + 80) |
 
 Expressions: constants, strings, global value, frame width/height/number,
  timer value, object count, object X/Y/left/right/top/bottom/width/height,
@@ -113,12 +116,15 @@ first tick and saves it through a temporary file and rename when a value
 changes or on exit.
 
 Still missing and reported at run time: backdrop overlap `2/-23`, background
-collision `2/-13`, compare alterable string `2/-43`, the animation direction
-mask `2/-8`, movement and
-speed actions, the remaining Text Blitter actions (`33/26`, `33/27`,
-`33/24`, `33/111`, `33/130`..`33/132`), counter actions `7/26`, `7/27`,
-`7/60`, `7/64`, the music and pause sound actions, the `Layer` extension and
-the Box2D/Platform extensions.
+collision `2/-13`, compare alterable string `2/-43`, movement and speed
+actions (`2/4`, `2/5`, `2/6`, `2/9`, `2/19`, `2/88`, `2/14`), the Text Blitter
+animation actions `33/130`..`33/132`, the music and pause sound actions and the
+Box2D/Platform extensions.
+
+Generic object actions below 80 apply to every object type. The game uses
+`24` destroy, `26` hide, `27` show and `60` move in front on Counter and Text
+Blitter objects too. In frame 9 the start event `7/24` destroys the developer
+debug counters (`C Frame X`, `C View`, `C Rat A`..) when global value 3 is 0.
 
 `type/num` is the pair Fusion stores for each condition and action. The
 counts order the work; the table above lists what the runtime already runs.

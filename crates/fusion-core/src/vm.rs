@@ -49,6 +49,8 @@ pub struct ObjectInstance {
     /// Text Blitter colour (RGB bytes). Defaults to the object's ink RGB and
     /// changes with action 33/66 (Set text colour).
     pub text_color: [u8; 3],
+    /// Word wrapping from action 33/111 (None = the object's start flag).
+    pub word_wrap: Option<bool>,
     pub alpha: i32,
     /// Animation stopped by action 2/15 (2/16 starts it again).
     pub anim_stopped: bool,
@@ -397,6 +399,7 @@ impl<'a> Runtime<'a> {
                     .map(|t| t.text.clone())
                     .unwrap_or_default(),
                 text_color: def.map(|d| d.ink_rgb).unwrap_or([255, 255, 255]),
+                word_wrap: None,
                 // Fusion's alpha coefficient: 0 is opaque, 255 fully
                 // transparent. The game fades objects by walking this value.
                 alpha: 0,
@@ -604,6 +607,7 @@ impl<'a> Runtime<'a> {
                 .map(|t| t.text.clone())
                 .unwrap_or_default(),
             text_color: def.ink_rgb,
+            word_wrap: None,
             // Fusion alpha: 0 opaque, 255 transparent.
             alpha: 0,
             anim_stopped: false,
@@ -877,7 +881,7 @@ impl<'a> Runtime<'a> {
         let sheet_w = text.image_width.max(cw);
         let aw = atlas_img.width.max(1) as f32;
         let ah = atlas_img.height.max(1) as f32;
-        let wrap = text.flags & 32 != 0;
+        let wrap = inst.word_wrap.unwrap_or(text.flags & 32 != 0);
         let mut x = 0;
         let mut y = 0;
         for raw in inst.text.chars() {

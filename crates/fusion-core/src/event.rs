@@ -782,7 +782,7 @@ impl<'a> Runtime<'a> {
                     }
                 }
             }
-            (2, 64) => {
+            (2, 64) | (7, 64) => {
                 let name = self
                     .param_text_eval(&action.params, 0, scope)
                     .unwrap_or_default();
@@ -889,8 +889,14 @@ impl<'a> Runtime<'a> {
                     }
                 }
             }
-            // Counter debug cleanup action used on the hidden debug counters.
-            (7, 24) => {}
+            // Text Blitter 111: Word Wrapping -> Set On (ACE 31 + 80).
+            (33, 111) => {
+                for h in targets {
+                    if let Some(i) = self.instance_mut(h) {
+                        i.word_wrap = Some(true);
+                    }
+                }
+            }
             // 2/15 StopAnimation, 2/16 StartAnimation. Start only clears the
             // explicit stop; it does not restart a finite animation that has
             // already ended (Fusion keeps that at its last frame).
@@ -967,17 +973,20 @@ impl<'a> Runtime<'a> {
                     self.set_string(h, index, text.clone());
                 }
             }
-            (2, 24) => {
+            // Generic object actions below 80 work for every object type:
+            // 24 Destroy, 26 Make invisible, 27 Reappear. The game uses them
+            // on Active objects and on Counter and Text Blitter objects.
+            (2, 24) | (7, 24) | (33, 24) => {
                 for h in targets {
                     self.destroy(h);
                 }
             }
-            (2, 26) => {
+            (2, 26) | (7, 26) | (33, 26) => {
                 for h in targets {
                     self.set_visible(h, false);
                 }
             }
-            (2, 27) => {
+            (2, 27) | (7, 27) | (33, 27) => {
                 for h in targets {
                     self.set_visible(h, true);
                 }
@@ -1029,7 +1038,7 @@ impl<'a> Runtime<'a> {
             // MoveBehind / MoveInFront: draw the object just behind or in front
             // of the instances of the object parameter, using the draw order (z)
             // within the layer.
-            (2, 59) | (2, 60) => {
+            (2, 59) | (2, 60) | (7, 60) => {
                 let Some(other) = self.param_object(&action.params, 0) else {
                     return;
                 };
@@ -1299,6 +1308,35 @@ impl<'a> Runtime<'a> {
                     return;
                 };
                 self.set_group_active(id, action.num == 6);
+            }
+            // Layer extension (Layer.mfx): 32/95 = Sort by Y (Decreasing),
+            // ACE 15 + 80. The layer's non-backdrop instances get draw order
+            // z by ascending y, so the object at the bottom draws in front.
+            (32, 95) => {
+                for h in targets {
+                    let Some(layer) = self.instance(h).map(|i| i.layer) else {
+                        continue;
+                    };
+                    let mut list: Vec<(i32, usize, u16)> = self
+                        .instances
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, i)| {
+                            i.layer == layer
+                                && self
+                                    .object_def(i.object_info)
+                                    .map(|d| d.object_type > 1)
+                                    .unwrap_or(true)
+                        })
+                        .map(|(idx, i)| (i.y, idx, i.handle))
+                        .collect();
+                    list.sort_by_key(|&(y, idx, _)| (y, idx));
+                    for (rank, (_, _, handle)) in list.into_iter().enumerate() {
+                        if let Some(i) = self.instance_mut(handle) {
+                            i.z = rank as i32;
+                        }
+                    }
+                }
             }
             (-3, 2) => {
                 if let Ok(n) = self.eval_param_number(&action.params, 0, scope) {
@@ -2279,10 +2317,20 @@ pub const IMPLEMENTED_ACTIONS: &[(i16, i16)] = &[
     (2, 61),
     (2, 63),
     (2, 64),
-    (33, 66),
+    (7, 24),
+    (7, 26),
+    (7, 27),
+    (7, 60),
+    (7, 64),
     (7, 80),
     (7, 81),
     (7, 82),
+    (32, 95),
+    (33, 24),
+    (33, 26),
+    (33, 27),
+    (33, 66),
+    (33, 111),
     (-2, 0),
     (-2, 1),
     (-2, 4),

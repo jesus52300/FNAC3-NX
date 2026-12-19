@@ -4,6 +4,42 @@ Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`).
 
+## 2026-12-19 — Counter and Text Blitter generic actions, Layer sort
+
+This batch implements the documented generic object actions on Counter and Text
+Blitter objects and the one used Layer action:
+
+- Generic actions below 80 work for every object type. `24` Destroy, `26`
+  Make invisible and `27` Reappear now run on Active, Counter and Text Blitter
+  targets (`2/24`, `7/24`, `33/24`, `2/26`, `7/26`, `33/26`, `2/27`, `7/27`,
+  `33/27`). `7/60` Move in front shares the `2/60` code and `7/64` Set effect
+  parameter shares the `2/64` code.
+- **`7/24` was wrong before.** It was a no-op called "counter debug cleanup".
+  The event at frame 9 start uses `7/24` on the developer counters (`C Frame
+  X`, `C View`, `C Time`, `C Tape Position`, `C Rat A`..) right next to a
+  `2/24` Destroy on `Debug Variables`. Those counters are visible at start on
+  layer 3, so the no-op left debug numbers on the night frame. `7/24` is the
+  generic Destroy action (Nebula action table: 24 Destroy, 26 Make invisible,
+  27 Reappear) and now removes them.
+- Text Blitter `33/111` Word Wrapping -> Set On (ACE 31 + 80, Anaconda txtblt
+  table). The instance keeps the override (`word_wrap: Option<bool>`) and the
+  text drawing uses it before the object's start flag.
+- Layer extension `32/95` Sort by Y (Decreasing) (ACE 15 + 80, Anaconda Layer
+  table): non-backdrop instances of the layer get draw order `z` by ascending
+  y, so the lower object draws in front.
+- Headless check over 3 ticks: frame 9 reports 0 missing opcodes and the 26
+  debug counters plus `Debug Variables` are gone after start; frame 18
+  (`CAfound`) reports 0 missing; frame 45 (`Begin Game`) reports only
+  `33/130`, `33/131`, `33/132`; frame 55 (`Extra`) only `2/19`. `cargo build
+  --release` passes and `scripts/audit.py` removed `7/26`, `7/27`, `7/60`,
+  `7/64`, `32/95`, `33/24`, `33/26`, `33/27`, `33/111` and `7/24` from the
+  missing list.
+- `docs/OPCODES.md`, `PLAN.md` and `README.md` updated. `PACK_VERSION` stays
+  12, so `game.fnac` is unchanged (MD5 `91720913991123d99ae13a371cb739ff`).
+- Rebuilt `dist/sd/switch/fnac3/fnac3recomp.nro` (712,760 bytes, MD5
+  `154094f841bfbc26e3ecb800f6da4c18`), title `FNAC3 1216g`.
+- Not checked on Switch hardware yet.
+
 ## 2026-12-19 — Ini save file persistence (`kcini`)
 
 `kcini.mfx` was memory only, so progress and unlocks were lost on exit. The
