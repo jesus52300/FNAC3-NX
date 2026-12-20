@@ -448,6 +448,23 @@ impl<'a> Runtime<'a> {
                 scope.restrict(self, other, &keep_right);
                 any
             }
+            // "Is overlapping a backdrop": the active's bounding box touches
+            // any backdrop instance whose collision is enabled. The fan game
+            // uses small invisible PlayerCollision detectors with this
+            // condition to stop the player at walls.
+            (2, -23) => {
+                let info = cond.object_info;
+                let cands = scope.resolve(self, info);
+                let mut keep = Vec::new();
+                for h in cands {
+                    if self.overlaps_backdrop(h) {
+                        keep.push(h);
+                    }
+                }
+                let any = !keep.is_empty();
+                scope.restrict(self, info, &keep);
+                any
+            }
             // AnimationFinished: true during the pass when a finite
             // animation reaches its last frame. It names the animation.
             (2, -2) => {
@@ -1023,9 +1040,20 @@ impl<'a> Runtime<'a> {
                 let ints = self.param_ints(&action.params, 0).unwrap_or_default();
                 if ints.len() >= 4 {
                     let (x, y) = (ints[2], ints[3]);
+                    // The first field is the object to stay relative to (0 or
+                    // -1 means the frame origin). The PlayerCollision detectors
+                    // sit at offset 0..1 around Mary through this field.
+                    let parent = ints[0];
+                    let (px, py) = if parent > 0 {
+                        self.instance(parent as u16)
+                            .map(|i| (i.x, i.y))
+                            .unwrap_or((0, 0))
+                    } else {
+                        (0, 0)
+                    };
                     for h in targets {
-                        self.set_x(h, x);
-                        self.set_y(h, y);
+                        self.set_x(h, px + x);
+                        self.set_y(h, py + y);
                     }
                 }
             }
@@ -2208,6 +2236,35 @@ impl<'a> Runtime<'a> {
         al < bl + ib.width && bl < al + ia.width && at < bt + ib.height && bt < at + ia.height
     }
 
+    /// True when instance `h` overlaps a backdrop with collision enabled.
+    fn overlaps_backdrop(&self, h: u16) -> bool {
+        let Some(ia) = self.instance(h) else { return false };
+        let (al, at) = ((ia.x - ia.offset_x), (ia.y - ia.offset_y));
+        let (ar, ab) = (al + ia.width, at + ia.height);
+        for other in &self.instances {
+            if other.handle == h {
+                continue;
+            }
+            let Some(def) = self.object_def(other.object_info) else { continue };
+            if def.object_type > 1 {
+                continue;
+            }
+            let collide = def
+                .backdrop
+                .as_ref()
+                .map(|bd| bd.collision != 0 || bd.obstacle != 0)
+                .unwrap_or(false);
+            if !collide {
+                continue;
+            }
+            let (bl, bt) = ((other.x - other.offset_x), (other.y - other.offset_y));
+            if al < bl + other.width && bl < ar && at < bt + other.height && bt < ab {
+                return true;
+            }
+        }
+        false
+    }
+
     fn note_missing_condition(&mut self, key: OpKey) {
         if !self.missing_conditions.contains(&key) {
             self.missing_conditions.push(key);
@@ -2293,6 +2350,7 @@ pub const IMPLEMENTED_CONDITIONS: &[(i16, i16)] = &[
     (2, -16),
     (2, -14),
     (2, -4),
+    (2, -23),
     (7, -81),
     (-2, -1),
     (-2, -8),

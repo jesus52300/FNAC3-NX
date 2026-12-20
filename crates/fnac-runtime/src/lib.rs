@@ -181,6 +181,23 @@ pub extern "C" fn fnac_frame() -> i32 {
     unsafe { state().map(|s| s.rt.frame_index as i32).unwrap_or(-1) }
 }
 
+/// 1 while a visible Text Blitter with text is on screen. The frontend uses
+/// this to show the Switch "X Continue" prompt during dialogue.
+#[no_mangle]
+pub extern "C" fn fnac_text_active() -> i32 {
+    let Some(s) = (unsafe { state() }) else { return 0 };
+    for inst in &s.rt.instances {
+        if !inst.visible || inst.text.trim().is_empty() {
+            continue;
+        }
+        let Some(def) = s.rt.object_def(inst.object_info) else { continue };
+        if def.object_type == 33 && inst.y - inst.offset_y + inst.height > 0 {
+            return 1;
+        }
+    }
+    0
+}
+
 #[no_mangle]
 pub extern "C" fn fnac_frame_count() -> i32 {
     unsafe { state().map(|s| s.rt.game.frames.len() as i32).unwrap_or(0) }

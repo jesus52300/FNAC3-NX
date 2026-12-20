@@ -41,6 +41,7 @@ Conditions:
 | `2/-17`, `2/-16` | compare X / compare Y |
 | `2/-1` | compare current animation frame |
 | `2/-14`, `2/-4` | collision / overlapping object |
+| `2/-23` | active overlaps a backdrop with collision enabled |
 | `7/-81` | compare counter value |
 | `-2/-1`, `-2/-8` | Sound: sample not playing / channel not playing |
 
@@ -53,7 +54,7 @@ Actions:
 | `-4/1` | fire timer event after a delay |
 | `-1/0` | comment / group marker (does nothing) |
 | `-1/6`, `-1/7` | activate group, deactivate group |
-| `2/1`, `2/2`, `2/3` | set position, X, Y |
+| `2/1`, `2/2`, `2/3` | set position, X, Y (`2/1` adds the parent object position when the first field is > 0) |
 | `2/17`, `2/23` | change animation, set direction |
 | `2/24`, `2/26`, `2/27`, `7/24`, `7/26`, `7/27`, `33/24`, `33/26`, `33/27` | destroy, hide, show (generic actions for Active, Counter and Text Blitter) |
 | `2/60`, `7/60` | move in front of the object parameter |
@@ -95,7 +96,9 @@ one active flag per group and skips events inside a deactivated group.
 
 Timer object: `-4/0` SetTimer sets the value the Timer conditions compare
 (`frame_time_ms - timer_base_ms`, reset to 0 at frame start). `-4/-1` greater,
-`-4/-2` less, `-4/-7` equals and `-4/-8` every use that value.
+`-4/-2` less, `-4/-7` equals and `-4/-8` every use that value. A reset also
+clears the per-frame `timer_fired`/`timer_every` latches, so a threshold can
+fire again after the game restarts the timer (frame 6 needs this for event 12).
 
 Object parameters (parameter code 1) carry a flag in bit 15 for some tests
 (collision, draw order). `param_object` masks it off, so
@@ -115,8 +118,8 @@ Switch the frontend loads `fivecandys3.ini` from next to `game.fnac` before the
 first tick and saves it through a temporary file and rename when a value
 changes or on exit.
 
-Still missing and reported at run time: backdrop overlap `2/-23`, background
-collision `2/-13`, compare alterable string `2/-43`, movement and speed
+Still missing and reported at run time: background collision `2/-13`, compare
+alterable string `2/-43`, movement and speed
 actions (`2/4`, `2/5`, `2/6`, `2/9`, `2/19`, `2/88`, `2/14`), the Text Blitter
 animation actions `33/130`..`33/132`, the music and pause sound actions and the
 Box2D/Platform extensions.

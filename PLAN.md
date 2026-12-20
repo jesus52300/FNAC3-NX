@@ -40,7 +40,27 @@ and risk. A high impact with a low effort goes first.
 - **Hardware sixth.** A readable Menu is the first useful hardware test. The
   old preview NRO already proved the toolchain and image path.
 
-## Latest fixes (2026-12-20, build 1216h)
+## Latest fixes (2026-12-20, build 1216i)
+
+- **New Game cutscene no longer freezes after the last dialogue line.**
+  `-4/0` SetTimer now clears the timer condition latches. Frame 6 event 11
+  resets the timer, and event 12 (which starts the fade and the jump to frame
+  22) checks `timer > 3000` again. Without the clear, `timer_crossed()` stayed
+  true for the old threshold and event 12 never ran. Headless: frame 6 now
+  jumps to frame 22 `Dreamscape 1` at tick 3361.
+- `2/-23` Active overlaps a backdrop is implemented (bounding box against
+  backdrop instances with collision/obstacle enabled). Frame 22 now reports 0
+  missing conditions.
+- `2/1` Set position treats the first parameter field as a parent object; the
+  PlayerCollision detectors now stay around Mary instead of moving to (0, 0).
+- The Switch frontend maps the left stick and D-pad to WASD as well as the
+  mouse, and draws small controller prompt icons: `A` next to visible menu
+  buttons, and a compact bottom-right legend (A Select, stick Move, - Type,
+  + Exit; X Continue in dialogue; stick Move, X Interact in Dreamscape). The
+  icons come from the user's Nintendo Switch prompt pack through
+  `scripts/gen-prompts.py` -> `nro/source/prompts_data.h`.
+
+## Fixes in build 1216h
 
 - `-3/2` Jump to frame now uses the frame handle table as a table of frame
   indexes (parameter -> destination frame), so Menu New Game reaches frame 6

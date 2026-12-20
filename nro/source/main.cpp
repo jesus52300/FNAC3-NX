@@ -34,6 +34,7 @@
 // romfs (Eden launches homebrew with no argv[0], so romfs cannot mount).
 #include "audio.h"
 #include "shaders_data.h"
+#include "prompts_data.h"
 
 #define FB_WIDTH 1280
 #define FB_HEIGHT 720
@@ -46,6 +47,9 @@
 // White lives in the last descriptor slot so the bound set can stay 4096 wide
 // (some deko3d implementations reject a 4097th descriptor).
 #define WHITE_SLOT (MAX_IMAGES - 1)
+// The Switch button prompt atlas sits in its own descriptor slot.
+#define PROMPT_SLOT (WHITE_SLOT - 1)
+#define PROMPT_VERTICES (MAX_SPRITES * 6 + 128)
 #define MAX_PENDING 512
 
 #define ASSET_MAGIC "FNACAT01"
@@ -71,6 +75,7 @@ uint32_t fnac_pack_version(void);
 const char* fnac_init_error(void);
 void fnac_tick(void);
 int32_t fnac_frame(void);
+int32_t fnac_text_active(void);
 int32_t fnac_frame_width(void);
 int32_t fnac_frame_height(void);
 int32_t fnac_window_width(void);
@@ -97,6 +102,10 @@ enum {
     VK_SPACE = 32,
     VK_LEFT = 37,
     VK_UP = 38,
+    VK_A = 65,
+    VK_D = 68,
+    VK_S = 83,
+    VK_W = 87,
     VK_RIGHT = 39,
     VK_DOWN = 40,
     VK_Z = 90,
@@ -153,6 +162,7 @@ static AssetEntry g_assets[MAX_IMAGES];
 static uint32_t g_assetCount;
 static FILE* g_assetFile;
 static Texture g_tex[MAX_IMAGES + 1];
+static Texture g_promptTex;
 static DkMemBlock g_pending[MAX_PENDING];
 static uint32_t g_pendingCount;
 
@@ -608,7 +618,60 @@ static void create_white_texture(void) {
     dkCmdBufCopyBufferToImage(g_cmdbuf, &buf, &view, &rect, 0);
     queue_scratch(src);
 
-    // Run the copy now; it is the only command in the list.
+            // Run the copy now; it is the only command in the list.
+    dkQueueSubmitCommands(g_queue, dkCmdBufFinishList(g_cmdbuf));
+    dkQueueFlush(g_queue);
+    dkQueueWaitIdle(g_queue);
+    free_pending();
+    dkCmdBufClear(g_cmdbuf);
+}
+
+// RGBA8 atlas with the Switch button prompts and labels (prompts_data.h).
+static void create_prompt_texture(void) {
+    uint32_t pitch = (uint32_t)PROMPT_ATLAS_W * 4;
+    uint32_t bytes = pitch * (uint32_t)PROMPT_ATLAS_H;
+    DkMemBlockMaker sm;
+    dkMemBlockMakerDefaults(&sm, g_device, mem_size(bytes));
+    sm.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
+    DkMemBlock src = dkMemBlockCreate(&sm);
+    memcpy(dkMemBlockGetCpuAddr(src), kPromptAtlas, bytes);
+
+    DkImageLayoutMaker lm;
+    dkImageLayoutMakerDefaults(&lm, g_device);
+    lm.format = DkImageFormat_RGBA8_Unorm;
+    lm.flags = DkImageFlags_PitchLinear;
+    lm.pitchStride = pitch;
+    lm.dimensions[0] = PROMPT_ATLAS_W;
+    lm.dimensions[1] = PROMPT_ATLAS_H;
+    DkImageLayout layout;
+    dkImageLayoutInitialize(&layout, &lm);
+    uint32_t size = dkImageLayoutGetSize(&layout);
+    uint32_t align = dkImageLayoutGetAlignment(&layout);
+    size = (size + align - 1) & ~(align - 1);
+
+    DkMemBlockMaker mm;
+    dkMemBlockMakerDefaults(&mm, g_device, mem_size(size));
+    mm.flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
+    g_promptTex.mem = dkMemBlockCreate(&mm);
+    dkImageInitialize(&g_promptTex.image, &layout, g_promptTex.mem, 0);
+    g_promptTex.width = PROMPT_ATLAS_W;
+    g_promptTex.height = PROMPT_ATLAS_H;
+    g_promptTex.ready = true;
+
+    DkImageView view;
+    dkImageViewDefaults(&view, &g_promptTex.image);
+    DkImageDescriptor desc;
+    dkImageDescriptorInitialize(&desc, &view, false, false);
+    memcpy((void*)((uintptr_t)dkMemBlockGetCpuAddr(g_dataMem) +
+                   (g_descAddr - dkMemBlockGetGpuAddr(g_dataMem)) +
+                   PROMPT_SLOT * sizeof(DkImageDescriptor)),
+           &desc, sizeof(desc));
+
+    DkCopyBuf buf = {dkMemBlockGetGpuAddr(src), 0, 0};
+    DkImageRect rect = {0, 0, 0, PROMPT_ATLAS_W, PROMPT_ATLAS_H, 1};
+    dkCmdBufCopyBufferToImage(g_cmdbuf, &buf, &view, &rect, 0);
+    queue_scratch(src);
+
     dkQueueSubmitCommands(g_queue, dkCmdBufFinishList(g_cmdbuf));
     dkQueueFlush(g_queue);
     dkQueueWaitIdle(g_queue);
@@ -699,7 +762,7 @@ static void graphics_init(void) {
     for (int i = 0; i < FB_NUM; i++) dkImageViewDefaults(&g_fbView[i], &g_framebuffers[i]);
     step("g7 bind fb");
 
-    uint32_t vertexSize = (MAX_SPRITES * 6 + 16) * sizeof(Vtx);
+    uint32_t vertexSize = PROMPT_VERTICES * sizeof(Vtx);
     vertexSize = (vertexSize + 0xFF) & ~0xFFu;
     uint32_t descSize = (MAX_IMAGES + 1) * sizeof(DkImageDescriptor);
     descSize = (descSize + 0xFF) & ~0xFFu;
@@ -735,6 +798,7 @@ static void graphics_init(void) {
     step("g9 queue");
 
     create_white_texture();
+    create_prompt_texture();
     boot_log("graphics done", 1);
     step("g10 white tex");
 }
@@ -1058,6 +1122,16 @@ int main(int argc, char** argv) {
         fnac_set_key(VK_DOWN, (held & HidNpadButton_Down) ? 1 : 0);
         fnac_set_key(VK_SHIFT, (held & HidNpadButton_L) ? 1 : 0);
         fnac_set_key(VK_BACK, (held & HidNpadButton_R) ? 1 : 0);
+        // Left stick / D-pad also act as WASD, which is what the Dreamscape
+        // chapters check for walking.
+        bool mvLeft = (held & HidNpadButton_StickLLeft) || (held & HidNpadButton_Left) || stick.x < -12000;
+        bool mvRight = (held & HidNpadButton_StickLRight) || (held & HidNpadButton_Right) || stick.x > 12000;
+        bool mvUp = (held & HidNpadButton_StickLUp) || (held & HidNpadButton_Up) || stick.y > 12000;
+        bool mvDown = (held & HidNpadButton_StickLDown) || (held & HidNpadButton_Down) || stick.y < -12000;
+        fnac_set_key(VK_A, mvLeft ? 1 : 0);
+        fnac_set_key(VK_D, mvRight ? 1 : 0);
+        fnac_set_key(VK_W, mvUp ? 1 : 0);
+        fnac_set_key(VK_S, mvDown ? 1 : 0);
         fnac_set_key(VK_ANY, down ? 1 : 0);
 
         static unsigned long long ticks = 0;
@@ -1125,6 +1199,96 @@ int main(int argc, char** argv) {
             drawn++;
         }
 
+        // Controller prompts: a small legend at the bottom right and an A
+        // icon right of each visible menu button.
+        bool text_active = fnac_text_active() != 0;
+        struct LegendItem { int icon; int label; };
+        LegendItem items[5];
+        int item_count = 0;
+        if (this_frame == 4) {
+            items[0] = {PROMPT_ICON_A, PROMPT_LBL_SELECT};
+            items[1] = {PROMPT_ICON_STICK, PROMPT_LBL_MOVE};
+            items[2] = {PROMPT_ICON_MINUS, PROMPT_LBL_TYPE};
+            items[3] = {PROMPT_ICON_PLUS, PROMPT_LBL_EXIT};
+            item_count = 4;
+        } else if (text_active || this_frame == 6) {
+            items[0] = {PROMPT_ICON_X, PROMPT_LBL_CONTINUE};
+            items[1] = {PROMPT_ICON_PLUS, PROMPT_LBL_EXIT};
+            item_count = 2;
+        } else if (this_frame == 22 || this_frame == 25 || this_frame == 28 ||
+                   this_frame == 31 || this_frame == 34) {
+            items[0] = {PROMPT_ICON_STICK, PROMPT_LBL_MOVE};
+            items[1] = {PROMPT_ICON_X, PROMPT_LBL_INTERACT};
+            items[2] = {PROMPT_ICON_PLUS, PROMPT_LBL_EXIT};
+            item_count = 3;
+        } else {
+            items[0] = {PROMPT_ICON_A, PROMPT_LBL_CLICK};
+            items[1] = {PROMPT_ICON_STICK, PROMPT_LBL_MOVE};
+            items[2] = {PROMPT_ICON_MINUS, PROMPT_LBL_TYPE};
+            items[3] = {PROMPT_ICON_PLUS, PROMPT_LBL_EXIT};
+            item_count = 4;
+        }
+        const float iconSize = 20.0f;
+        const float labelH = 11.0f;
+        const float labelGap = 4.0f;
+        float widths[5];
+        float totalW = 0.0f;
+        for (int i = 0; i < item_count; i++) {
+            const PromptRect& lr = kPromptRects[items[i].label];
+            float lw = (float)lr.w * labelH / (float)lr.h;
+            widths[i] = iconSize + labelGap + lw;
+            totalW += widths[i] + (i ? 8.0f : 0.0f);
+        }
+        float barX0 = (float)g_gameW - 8.0f - totalW - 8.0f;
+        float barY0 = (float)g_gameH - 30.0f;
+        int bar_start = vn;
+        if (g_promptTex.ready) {
+            emit_quad(verts + vn, barX0, barY0, (float)g_gameW - 4.0f, (float)g_gameH - 4.0f,
+                      0.0f, 0.0f, 1.0f, 1.0f, 0, 0, 0, 150);
+            vn += 6;
+        }
+        int prompt_start = vn;
+        int bar_count = prompt_start - bar_start;
+        if (g_promptTex.ready) {
+            float x = barX0 + 8.0f;
+            float y = barY0 + 5.0f;
+            for (int i = 0; i < item_count; i++) {
+                const PromptRect& ir = kPromptRects[items[i].icon];
+                emit_quad(verts + vn, x, y, x + iconSize, y + iconSize,
+                          (float)ir.x / PROMPT_ATLAS_W, (float)ir.y / PROMPT_ATLAS_H,
+                          (float)(ir.x + ir.w) / PROMPT_ATLAS_W,
+                          (float)(ir.y + ir.h) / PROMPT_ATLAS_H, 255, 255, 255, 255);
+                vn += 6;
+                const PromptRect& lr = kPromptRects[items[i].label];
+                float lw = (float)lr.w * labelH / (float)lr.h;
+                float lx = x + iconSize + labelGap;
+                float ly = y + (iconSize - labelH) * 0.5f;
+                emit_quad(verts + vn, lx, ly, lx + lw, ly + labelH,
+                          (float)lr.x / PROMPT_ATLAS_W, (float)lr.y / PROMPT_ATLAS_H,
+                          (float)(lr.x + lr.w) / PROMPT_ATLAS_W,
+                          (float)(lr.y + lr.h) / PROMPT_ATLAS_H, 255, 255, 255, 255);
+                vn += 6;
+                x += widths[i] + 8.0f;
+            }
+            if (this_frame == 4) {
+                const PromptRect& ar = kPromptRects[PROMPT_ICON_A];
+                for (size_t i = 0; i < count && vn + 6 <= MAX_SPRITES * 6 + 120; i++) {
+                    FnacSprite& s = sprites[i];
+                    if (s.width >= 200 && s.width <= 420 && s.height >= 40 &&
+                        s.height <= 80 && s.x < 120 && s.y > 400) {
+                        float ax = (float)(s.x + s.width) + 8.0f;
+                        float ay = (float)s.y + ((float)s.height - 22.0f) * 0.5f;
+                        emit_quad(verts + vn, ax, ay, ax + 22.0f, ay + 22.0f,
+                                  (float)ar.x / PROMPT_ATLAS_W, (float)ar.y / PROMPT_ATLAS_H,
+                                  (float)(ar.x + ar.w) / PROMPT_ATLAS_W,
+                                  (float)(ar.y + ar.h) / PROMPT_ATLAS_H, 255, 255, 255, 255);
+                        vn += 6;
+                    }
+                }
+            }
+        }
+        int prompt_count = vn - prompt_start;
+
         // Cursor.
         int cursor_start = vn;
         emit_quad(verts + vn, g_mouseX - 6, g_mouseY - 6, g_mouseX + 6, g_mouseY + 6,
@@ -1148,7 +1312,7 @@ int main(int argc, char** argv) {
         dkCmdBufBindBlendState(g_cmdbuf, 0, &blend);
         dkCmdBufBindVtxAttribState(g_cmdbuf, attribs, 5);
         dkCmdBufBindVtxBufferState(g_cmdbuf, vtxbuf, 1);
-        dkCmdBufBindVtxBuffer(g_cmdbuf, 0, g_vertexAddr, (MAX_SPRITES * 6 + 16) * sizeof(Vtx));
+        dkCmdBufBindVtxBuffer(g_cmdbuf, 0, g_vertexAddr, PROMPT_VERTICES * sizeof(Vtx));
         dkCmdBufBindImageDescriptorSet(g_cmdbuf, g_descAddr, MAX_IMAGES);
         dkCmdBufBindSamplerDescriptorSet(g_cmdbuf, g_samplerAddr, 1);
 
@@ -1169,6 +1333,14 @@ int main(int argc, char** argv) {
         dkCmdBufBindBlendState(g_cmdbuf, 0, &blend);
         dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 0, dkMakeTextureHandle(WHITE_SLOT, 0));
         dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 1, dkMakeTextureHandle(WHITE_SLOT, 0));
+        if (bar_count > 0) dkCmdBufDraw(g_cmdbuf, DkPrimitive_Triangles, (uint32_t)bar_count, 1, bar_start, 0);
+        if (prompt_count > 0) {
+            dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 0, dkMakeTextureHandle(PROMPT_SLOT, 0));
+            dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 1, dkMakeTextureHandle(PROMPT_SLOT, 0));
+            dkCmdBufDraw(g_cmdbuf, DkPrimitive_Triangles, (uint32_t)prompt_count, 1, prompt_start, 0);
+            dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 0, dkMakeTextureHandle(WHITE_SLOT, 0));
+            dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 1, dkMakeTextureHandle(WHITE_SLOT, 0));
+        }
         dkCmdBufDraw(g_cmdbuf, DkPrimitive_Triangles, 6, 1, cursor_start, 0);
 
         dkQueueSubmitCommands(g_queue, dkCmdBufFinishList(g_cmdbuf));

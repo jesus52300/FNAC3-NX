@@ -4,6 +4,54 @@ Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`).
 
+## 2026-12-20 — New Game black screen, Dreamscape sensors, controller prompts
+
+Fixes after the 1216h hardware report (black screen after the last dialogue
+line, "Show them that you're not afraid."):
+
+- **Timer reset never retriggered event 12.** In frame 6 `New Game`, event 6
+  starts the dialogue, event 11 sets `obj44` to 3 and runs `-4/0` SetTimer
+  (reset 0 ms), and event 12 waits for `timer > 3000` plus `obj44 == 3` and
+  `AV6 == 4` before the fade and the jump. `Runtime::timer_crossed()` latched
+  `(timer number, ms)` in `timer_fired` for the whole frame, so the reset
+  could not fire the same threshold again; event 12 never ran and the screen
+  stayed black with music. `set_timer()` now clears `timer_fired` and
+  `timer_every`. Headless: `tick 3361: jump to frame 22 (Dreamscape 1)`, with 0
+  missing conditions, expressions and actions.
+- **Dreamscape 1 (frame 22) wall collision.** `2/-23` "Active is overlapping a
+  backdrop" is implemented: the active bounding box is tested against backdrop
+  instances whose collision or obstacle flag is set. Frame 22 now reports 0
+  missing conditions. `2/1` Set position now treats the first field as a
+  parent object when it is greater than 0, so the PlayerCollision detectors
+  stay at offsets around Mary instead of jumping to (0, 0).
+- **Switch prompts.** The Switch frontend maps the left stick and D-pad to
+  WASD (key codes 87/65/83/68) in addition to the virtual mouse, so Dreamscape
+  walking works. A generated atlas (`scripts/gen-prompts.py` from the user's
+  Nintendo Switch prompt pack, committed as `nro/source/prompts_data.h`) is
+  uploaded as an RGBA8 texture and drawn on top of the game: a small `A` icon
+  right of each visible menu button, and a small bottom-right legend for the
+  current context (Menu: `A Select`, `stick Move`, `- Type`, `+ Exit`;
+  dialogue: `X Continue`, `+ Exit`; Dreamscape: `stick Move`, `X Interact`,
+  `+ Exit`; other frames: `A Click`, `stick Move`, `- Type`, `+ Exit`).
+- **Local cleanup.** Deleted only obsolete test/probe artifacts and the broken
+  1216d build: `dist/hello.nro`, `dist/hellobig.nro`, `dist/hellobss.nro`,
+  `dist/ctorprobe.nro`, `dist/probe.elf`, `dist/probe.nro`,
+  `dist/README-TEST.txt`, `dist/sd/switch/fnac3/probe.nro`,
+  `dist/sd/switch/fnac3/fnac3recomp_1216d.nro`, root `fnac3recomp.nro` (Dec 12)
+  and root `preview.bin`. Kept `dist/fnac3recomp_1216c.nro` and
+  `dist/sd/switch/fnac3/fnac3recomp_1216c.nro` as the last stable rollback.
+- Checks: `cargo build --release` passes; headless frame 6 jumps to frame 22 at
+  tick 3361 with 0 missing items; frame 22 runs 300 ticks with 0 missing
+  conditions, expressions and actions; `python scripts/audit.py` passes; the
+  prompt atlas was rendered and looked at; `bash scripts/build-nro.sh` built
+  the NRO with 0 errors. Rebuilt `dist/fnac3recomp.nro` and
+  `dist/sd/switch/fnac3/fnac3recomp.nro` (880,696 bytes, MD5
+  `819a4be19064b4cce50bd7b75fa76103`), title `FNAC3 1216i`; the new
+  `game.fnac` (3,285,855 bytes, MD5 `91720913991123d99ae13a371cb739ff`) was
+  copied to the SD folder.
+- Not checked on Switch hardware yet. The Dreamscape movement and the on-screen
+  prompt layout need a hardware run to confirm.
+
 ## 2026-12-20 — Fixes after the 1216g hardware report
 
 Three faults from the 1216g test are fixed:

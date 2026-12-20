@@ -1392,9 +1392,13 @@ impl<'a> Runtime<'a> {
         self.frame_time_ms - self.timer_base_ms
     }
 
-    /// "Set timer": the timer object reads `value` from now on.
+    /// "Set timer": the timer object reads `value` from now on. A reset makes
+    /// the same timer threshold able to cross again (the fan game resets the
+    /// timer between dialogue stages and checks "timer > 3000" each time).
     pub fn set_timer(&mut self, value: f64) {
         self.timer_base_ms = self.frame_time_ms - value;
+        self.timer_fired.clear();
+        self.timer_every.clear();
     }
 
     pub fn timer_crossed(&mut self, num: i16, ms: f64) -> bool {
