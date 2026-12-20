@@ -11,7 +11,7 @@
 //!     size   u32   bytes of block data
 //!     width  u16   padded width  (multiple of 4)
 //!     height u16   padded height (multiple of 4)
-//!     format u8    0 = BC1, 1 = BC3
+//!     format u8    0 = BC1, 1 = BC3, 2 = RGBA8 (lossless)
 //!     pad    [u8;3]
 //! data blocks, 16-byte aligned
 //! ```
@@ -81,6 +81,31 @@ impl AssetWriter {
             format: enc.format,
         });
         self.next_offset = offset + enc.blocks.len() as u64;
+        self.written += 1;
+        Ok(())
+    }
+
+    /// Store one image as uncompressed RGBA8 (`width * height * 4` bytes).
+    /// Used for images a shader subtracts pixel by pixel, where BC1/BC3
+    /// loss would produce noise.
+    pub fn push_lossless(&mut self, width: u16, height: u16, rgba: &[u8]) -> std::io::Result<()> {
+        let mut offset = self.next_offset;
+        if offset % 16 != 0 {
+            offset += 16 - offset % 16;
+        }
+        if offset > self.next_offset {
+            let pad = (offset - self.next_offset) as usize;
+            self.file.write_all(&vec![0u8; pad])?;
+        }
+        self.file.write_all(rgba)?;
+        self.entries.push(Entry {
+            offset,
+            size: rgba.len() as u32,
+            width,
+            height,
+            format: bc::FORMAT_RGBA8,
+        });
+        self.next_offset = offset + rgba.len() as u64;
         self.written += 1;
         Ok(())
     }

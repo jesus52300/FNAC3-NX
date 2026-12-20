@@ -10,9 +10,12 @@
 //! entry for every pixel. That is the standard BC1 encoder shape, not a guess
 //! about the game.
 
-/// One entry of the image pack: is it BC1 or BC3?
+/// One entry of the image pack: BC1, BC3 or uncompressed RGBA8?
 pub const FORMAT_BC1: u8 = 0;
 pub const FORMAT_BC3: u8 = 1;
+/// Lossless rows of RGBA8, used where a shader subtracts two images and
+/// lossy block compression would turn the result into noise.
+pub const FORMAT_RGBA8: u8 = 2;
 
 pub struct Encoded {
     pub format: u8,

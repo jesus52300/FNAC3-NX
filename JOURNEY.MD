@@ -4,6 +4,50 @@ Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`).
 
+## 2026-12-20 — Fixes after the 1216g hardware report
+
+Three faults from the 1216g test are fixed:
+
+- **New Game went to the lollipop riddle.** A constant parameter of `-3/2`
+  Jump to frame is an index into the frame handle table (chunk 8747), and the
+  value in that table is the destination frame index (Anaconda
+  `JumpToFrame`). The old code treated the parameter as a handle and searched
+  the frames for that handle. In Menu, New Game sets `Black` to 1 and event
+  `E015` runs `-3/2` with parameter 43: the table entry is 6, frame `New Game`,
+  but handle 43 is frame 59 `riddle`. The handler now reads
+  `frames[parameter].handle` as the destination index; an expression parameter
+  stays a 1-based frame number. All 199 constant `-3/2` parameters in the game
+  give a valid frame index. Headless: Menu click at 100,470 now prints
+  `tick 24: jump to frame 6 (New Game)`.
+- **The lollipop showed as a noise square.** The riddle frame 59 `lllpp`
+  object uses shader `PixelScrambleRev.fx`, which subtracts a second image (the
+  `key` parameter, image handle 3234) from the frame image per channel. Both
+  images are 256x256 noise; the difference is the character. The BC1/BC3 pack
+  compressed both images with loss, so their difference stayed noise. The
+  packer now stores the animation frames, backdrop and effect parameters of
+  every object with `PixelScrambleRev` as lossless RGBA8 (format 2 in
+  `assets.fnac`, 25 images in this game). The Switch frontend uploads format 2
+  as `DkImageFormat_RGBA8_Unorm` with `DkImageFlags_PitchLinear`.
+- **Audio was grainy after New Game.** The mixer kept its own read point, but
+  `audio_update()` still took the runtime position whenever the drift passed
+  150 ms. The event clock ticks at 1/60 s while the speakers consume real
+  48 kHz blocks, so heavy frames (the New Game cutscene and the night room)
+  made the event clock fall behind and the music jumped backwards again and
+  again. The cursor now stays with the mixer; it only moves on a real seek
+  (runtime position jumps more than 50 ms forward or backwards), and a loop
+  wrap keeps the continuous cursor while the mixer wraps the sample itself.
+- Checks: `cargo build --release` passes; the full decompile runs with 0
+  warnings and writes `assets.fnac` (649,062,784 bytes, MD5
+  `544d7490c68456fc378d19d2416a4425`, 25 lossless entries) and `game.fnac`
+  (3,338,857 bytes, MD5 `84140e1afd44b01ad828de18abfd615d`, `PACK_VERSION`
+  stays 12); headless Menu New Game reaches frame 6; frame 6 keeps 0 missing
+  actions; frame 22 reports 1 missing condition; `scripts/audit.py` runs.
+- Rebuilt `dist/sd/switch/fnac3/fnac3recomp.nro` (712,760 bytes, MD5
+  `3c00562a3383dbc448c2c14742900bf4`), title `FNAC3 1216h`, and copied the new
+  `assets.fnac`, `game.fnac` and `sounds.fnac` to the SD folder.
+- Not checked on Switch hardware yet. The lollipop image and the New Game
+  music need a hardware run to confirm.
+
 ## 2026-12-19 — Counter and Text Blitter generic actions, Layer sort
 
 This batch implements the documented generic object actions on Counter and Text

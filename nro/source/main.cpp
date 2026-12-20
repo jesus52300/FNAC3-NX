@@ -511,7 +511,14 @@ static bool upload_texture(uint32_t index) {
 
     DkImageLayoutMaker lm;
     dkImageLayoutMakerDefaults(&lm, g_device);
-    lm.format = e.format == 0 ? DkImageFormat_RGBA_BC1 : DkImageFormat_RGBA_BC3;
+    if (e.format == 2) {
+        // Lossless RGBA8 rows for shader-difference images (PixelScrambleRev).
+        lm.format = DkImageFormat_RGBA8_Unorm;
+        lm.flags = DkImageFlags_PitchLinear;
+        lm.pitchStride = (uint32_t)e.width * 4;
+    } else {
+        lm.format = e.format == 0 ? DkImageFormat_RGBA_BC1 : DkImageFormat_RGBA_BC3;
+    }
     lm.dimensions[0] = e.width;
     lm.dimensions[1] = e.height;
     DkImageLayout layout;

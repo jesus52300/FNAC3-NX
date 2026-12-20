@@ -1339,16 +1339,28 @@ impl<'a> Runtime<'a> {
                 }
             }
             (-3, 2) => {
+                // Anaconda player/event/actions/application.py JumpToFrame:
+                // a constant parameter is an index into the frame handle
+                // table (chunk 8747), whose value is the destination frame
+                // index; an expression is a 1-based frame number.
+                let is_expr = action
+                    .params
+                    .first()
+                    .map(|p| p.expr.is_some())
+                    .unwrap_or(false);
                 if let Ok(n) = self.eval_param_number(&action.params, 0, scope) {
-                    let handle = n as i32;
-                    let n = self
-                        .game
-                        .frames
-                        .iter()
-                        .position(|f| f.handle as i32 == handle)
-                        .unwrap_or(handle.max(0) as usize);
-                    if n < self.game.frames.len() {
-                        self.frame_jump = Some(n);
+                    let target = if is_expr {
+                        n as i32 - 1
+                    } else {
+                        let slot = if n > 0.0 { n as usize } else { 0 };
+                        self.game
+                            .frames
+                            .get(slot)
+                            .map(|f| f.handle as i32)
+                            .unwrap_or(n as i32)
+                    };
+                    if target >= 0 && (target as usize) < self.game.frames.len() {
+                        self.frame_jump = Some(target as usize);
                     }
                 }
             }

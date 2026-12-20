@@ -57,6 +57,9 @@ static size_t g_active_count;
 // sample rate, not at the event timer's rate, so a block never restarts mid
 // sound. audio_update() keeps it when the same play is still running.
 static double g_cursor[MAX_ACTIVE];
+// Runtime play position of each active sound at the last audio_update(), in
+// milliseconds. Used to tell an ordinary advance from a seek or loop wrap.
+static double g_last_pos[MAX_ACTIVE];
 
 static AudioOutBuffer g_buffers[NUM_BUFFERS];
 static int16_t* g_pcm[NUM_BUFFERS];
@@ -173,15 +176,20 @@ static void mix_block(int16_t* out, int frames) {
         int ch = d->channels < 1 ? 1 : d->channels;
 
         for (int i = 0; i < frames; i++) {
+            // A looping sample wraps on its own, so the music stays
+            // continuous even when the event clock runs slower than sound.
+            while (pos >= (double)d->frames) pos -= (double)d->frames;
+            if (pos < 0) pos = 0;
             uint32_t i0 = (uint32_t)pos;
-            if (i0 + 1 >= d->frames) break;
+            uint32_t i1 = i0 + 1;
+            if (i1 >= d->frames) i1 = 0;
             float f = (float)(pos - (double)i0);
             float l0 = (float)d->pcm[i0 * ch] / 32768.0f;
-            float l1 = (float)d->pcm[(i0 + 1) * ch] / 32768.0f;
+            float l1 = (float)d->pcm[i1 * ch] / 32768.0f;
             float r0 = l0, r1 = l1;
             if (ch > 1) {
                 r0 = (float)d->pcm[i0 * ch + 1] / 32768.0f;
-                r1 = (float)d->pcm[(i0 + 1) * ch + 1] / 32768.0f;
+                r1 = (float)d->pcm[i1 * ch + 1] / 32768.0f;
             }
             float l = l0 + (l1 - l0) * f;
             float r = r0 + (r1 - r0) * f;
@@ -337,16 +345,23 @@ void audio_update(void) {
             if (taken[k]) continue;
             if (g_active[k].handle != tmp[i].handle || g_active[k].slot != tmp[i].slot) continue;
             taken[k] = true;
-            // Keep the mixer's own position for the same play. The event timer
-            // and the speakers do not advance together, so taking the timer
-            // value every block would jump backwards and crackle.
-            double drift = g_cursor[k] - start;
-            if (drift < 0) drift = -drift;
-            if (drift < rate * 0.15) next[i] = g_cursor[k];
+            // Keep the mixer's own read point for the same play. The event
+            // clock ticks in 1/60 s steps while audout consumes real 48 kHz
+            // blocks; on a heavy frame the event clock falls behind, and
+            // taking its position every block would jump the music backwards
+            // (heard as crackle). Only a real seek or loop wrap moves it.
+            double delta = (double)tmp[i].position_ms - g_last_pos[k];
+            bool wrapped = tmp[i].position_ms < 100.0f &&
+                           g_last_pos[k] > (double)tmp[i].duration_ms * 0.5;
+            bool seek = !wrapped && (delta < -1.0 || delta > 50.0);
+            next[i] = seek ? start : g_cursor[k];
             break;
         }
     }
-    for (size_t i = 0; i < n; i++) g_cursor[i] = next[i];
+    for (size_t i = 0; i < n; i++) {
+        g_cursor[i] = next[i];
+        g_last_pos[i] = (double)tmp[i].position_ms;
+    }
     memcpy(g_active, tmp, n * sizeof(FnacSound));
     g_active_count = n;
     mutexUnlock(&g_lock);

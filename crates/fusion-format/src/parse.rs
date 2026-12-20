@@ -1588,6 +1588,37 @@ impl GameBuilder {
         let needed = self.preview_needed();
         let limit = self.opts.max_images.unwrap_or(count).min(count);
         let assets = self.opts.assets_dir.clone();
+        // PixelScrambleRev subtracts two images pixel by pixel. Lossy BC1/BC3
+        // blocks destroy that difference (random noise instead of the
+        // picture), so the frames and key image of objects with that shader
+        // are packed lossless as RGBA8.
+        let mut lossless: Vec<u32> = Vec::new();
+        for def in &self.game.objects {
+            let scramble = self
+                .game
+                .shaders
+                .get(def.effect_id as usize)
+                .map(|s| s.name.starts_with("PixelScrambleRev"))
+                .unwrap_or(false);
+            if !scramble {
+                continue;
+            }
+            for p in &def.effect_params {
+                lossless.push(*p);
+            }
+            for a in &def.animations {
+                for d in &a.directions {
+                    for f in &d.frames {
+                        lossless.push(*f as u32);
+                    }
+                }
+            }
+            if let Some(bd) = &def.backdrop {
+                if bd.image >= 0 {
+                    lossless.push(bd.image as u32);
+                }
+            }
+        }
         if let Some(dir) = &assets {
             fs::create_dir_all(dir.join("images"))?;
             fs::create_dir_all(dir.join("sounds"))?;
@@ -1679,8 +1710,18 @@ impl GameBuilder {
                         }
                     }
                 }
+                let stored_handle = if self.build >= 284 && handle > 0 {
+                    handle as u32 - 1
+                } else {
+                    handle as u32
+                };
                 if let Some(writer) = &mut self.asset_writer {
-                    match writer.push(raw.width as u16, raw.height as u16, &raw.rgba) {
+                    let result = if lossless.contains(&stored_handle) {
+                        writer.push_lossless(raw.width as u16, raw.height as u16, &raw.rgba)
+                    } else {
+                        writer.push(raw.width as u16, raw.height as u16, &raw.rgba)
+                    };
+                    match result {
                         Ok(()) => self.report.assets_written += 1,
                         Err(e) => self.warn(format!("assets.fnac image {}: {}", i, e)),
                     }

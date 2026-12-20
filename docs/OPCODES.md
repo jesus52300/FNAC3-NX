@@ -126,6 +126,10 @@ Generic object actions below 80 apply to every object type. The game uses
 Blitter objects too. In frame 9 the start event `7/24` destroys the developer
 debug counters (`C Frame X`, `C View`, `C Rat A`..) when global value 3 is 0.
 
+`-3/2` Jump to frame with a constant parameter uses that parameter as an
+index into the frame handle table (chunk 8747); the table value is the
+destination frame index. An expression parameter is a 1-based frame number.
+
 `type/num` is the pair Fusion stores for each condition and action. The
 counts order the work; the table above lists what the runtime already runs.
 

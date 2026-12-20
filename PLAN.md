@@ -40,6 +40,17 @@ and risk. A high impact with a low effort goes first.
 - **Hardware sixth.** A readable Menu is the first useful hardware test. The
   old preview NRO already proved the toolchain and image path.
 
+## Latest fixes (2026-12-20, build 1216h)
+
+- `-3/2` Jump to frame now uses the frame handle table as a table of frame
+  indexes (parameter -> destination frame), so Menu New Game reaches frame 6
+  `New Game` instead of the riddle frame.
+- Images used with the `PixelScrambleRev` shader are packed lossless (RGBA8,
+  format 2) so the shader subtraction shows the picture instead of noise.
+- The audio mixer keeps its own cursor for a playing sound and only seeks on a
+  real seek; loops wrap inside the mixer. This stops the backward jumps on
+  heavy frames.
+
 ## First change: counters and Text Blitter
 
 **State: in progress.** Counter digits (object type 7) and Text Blitter
