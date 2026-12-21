@@ -37,6 +37,9 @@ const FRAME_INSTANCES: i16 = 13112;
 const FRAME_EVENTS: i16 = 13117;
 const FRAME_LAYERS: i16 = 13121;
 const FRAME_HANDLE: i16 = 13124;
+const FRAME_VIRTUAL: i16 = 13122;
+const FRAME_LAYER_EFFECTS: i16 = 13125;
+const FRAME_EFFECTS: i16 = 13129;
 
 const OBJINFO_HEADER: i16 = 17476;
 const OBJINFO_NAME: i16 = 17477;
@@ -1011,6 +1014,53 @@ impl GameBuilder {
                 FRAME_NAME => {
                     let mut nr = Reader::new(&payload);
                     frame.name = self.string_from(&mut nr);
+                }
+                FRAME_VIRTUAL => {
+                    let mut vr = Reader::new(&payload);
+                    if vr.remaining() >= 16 {
+                        frame.virtual_left = vr.i32()?;
+                        frame.virtual_top = vr.i32()?;
+                        frame.virtual_right = vr.i32()?;
+                        frame.virtual_bottom = vr.i32()?;
+                    }
+                    if std::env::var_os("FNAC_DEBUG_EXTRA").is_some() {
+                        eprintln!(
+                            "frame {} virtual {} {} {} {} size {}x{}",
+                            index, frame.virtual_left, frame.virtual_top,
+                            frame.virtual_right, frame.virtual_bottom,
+                            frame.width, frame.height
+                        );
+                    }
+                }
+                FRAME_EFFECTS => {
+                    let mut er = Reader::new(&payload);
+                    if er.remaining() >= 16 {
+                        let flags = er.u32()?;
+                        let _ = er.u32()?;
+                        let shader = er.i32()?;
+                        let _ = er.u32()?;
+                        let mut params = Vec::new();
+                        while er.remaining() >= 4 {
+                            params.push(er.u32()?);
+                        }
+                        if flags != 0 && shader >= 0 {
+                            frame.frame_effect = Some(FrameEffect {
+                                shader: shader as u16,
+                                params,
+                            });
+                        }
+                    }
+                }
+                FRAME_LAYER_EFFECTS => {
+                    if std::env::var_os("FNAC_DEBUG_EXTRA").is_some() {
+                        eprintln!(
+                            "frame {} chunk {} {} bytes {:02x?}",
+                            index,
+                            id,
+                            payload.len(),
+                            &payload[..payload.len().min(128)]
+                        );
+                    }
                 }
                 13119 | 13120 => {
                     if std::env::var_os("FNAC_DEBUG_EXTRA").is_some() {

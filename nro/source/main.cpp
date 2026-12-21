@@ -49,7 +49,13 @@
 #define WHITE_SLOT (MAX_IMAGES - 1)
 // The Switch button prompt atlas sits in its own descriptor slot.
 #define PROMPT_SLOT (WHITE_SLOT - 1)
-#define PROMPT_VERTICES (MAX_SPRITES * 6 + 128)
+#define PROMPT_VERTICES (MAX_SPRITES * 6 + 8192)
+#define SAMPLER_STRIDE 64
+// Prompt toggle row, in frame 4 coordinates below Settings Button 2.
+#define TOGGLE_X 1728.0f
+#define TOGGLE_Y 528.0f
+#define TOGGLE_W 220.0f
+#define TOGGLE_H 40.0f
 #define MAX_PENDING 512
 
 #define ASSET_MAGIC "FNACAT01"
@@ -91,6 +97,10 @@ void fnac_ini_load(const uint8_t* data, size_t len);
 int32_t fnac_ini_dirty(void);
 size_t fnac_ini_text(uint8_t* out, size_t cap);
 void fnac_ini_clear_dirty(void);
+int32_t fnac_scroll_x(void);
+int32_t fnac_scroll_y(void);
+int32_t fnac_frame_shader(void);
+int32_t fnac_frame_shader_image(void);
 }
 
 // Windows virtual key codes the game checks in its own events.
@@ -171,6 +181,9 @@ static float g_scale = 1.0f;
 static float g_offX = 0.0f, g_offY = 0.0f;
 static float g_mouseX = 512.0f, g_mouseY = 384.0f;
 static bool g_mouseDown = false;
+// On-screen button prompts (default on), saved in fnac3_prompts.cfg.
+static bool g_showPrompts = true;
+static char g_prompts_path[620];
 
 // Keys typed in the Switch on-screen keyboard, sent one per game tick.
 #define MAX_KEY_QUEUE 64
@@ -348,6 +361,39 @@ static void ini_save_file(void) {
     } else {
         boot_log("ini rename failed", 0);
     }
+}
+
+static void prompts_set_path(const char* game_path) {
+    const char* slash = strrchr(game_path, '/');
+    if (!slash) return;
+    size_t dirlen = (size_t)(slash - game_path + 1);
+    if (dirlen + 20 > sizeof(g_prompts_path)) return;
+    memcpy(g_prompts_path, game_path, dirlen);
+    g_prompts_path[dirlen] = 0;
+    strncat(g_prompts_path, "fnac3_prompts.cfg", sizeof(g_prompts_path) - dirlen - 1);
+}
+
+static void prompts_load(void) {
+    if (!g_prompts_path[0]) return;
+    FILE* f = fopen(g_prompts_path, "rb");
+    if (!f) return;
+    int c = fgetc(f);
+    fclose(f);
+    g_showPrompts = (c != '0');
+}
+
+static void prompts_save(void) {
+    if (!g_prompts_path[0]) return;
+    char tmp[640];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", g_prompts_path);
+    FILE* f = fopen(tmp, "wb");
+    if (!f) return;
+    fputc(g_showPrompts ? '1' : '0', f);
+    fputc('\n', f);
+    fflush(f);
+    fclose(f);
+    remove(g_prompts_path);
+    if (rename(tmp, g_prompts_path) != 0) remove(tmp);
 }
 
 // Diag mode: with sdmc:/switch/fnac3/diag.txt on the card the program prints
@@ -789,6 +835,20 @@ static void graphics_init(void) {
     dkSamplerDescriptorInitialize(&sd, &sampler);
     memcpy((void*)((uintptr_t)dkMemBlockGetCpuAddr(g_dataMem) + (g_samplerAddr - base)), &sd,
            sizeof(sd));
+    DkSampler nearest;
+    dkSamplerDefaults(&nearest);
+    nearest.minFilter = DkFilter_Nearest;
+    nearest.magFilter = DkFilter_Nearest;
+    nearest.mipFilter = DkMipFilter_None;
+    nearest.wrapMode[0] = DkWrapMode_ClampToEdge;
+    nearest.wrapMode[1] = DkWrapMode_ClampToEdge;
+    nearest.wrapMode[2] = DkWrapMode_ClampToEdge;
+    DkSamplerDescriptor sd2;
+    dkSamplerDescriptorInitialize(&sd2, &nearest);
+    static_assert(sizeof(DkSamplerDescriptor) <= SAMPLER_STRIDE, "sampler stride");
+    memcpy((void*)((uintptr_t)dkMemBlockGetCpuAddr(g_dataMem) + (g_samplerAddr - base) +
+                   SAMPLER_STRIDE),
+           &sd2, sizeof(sd2));
 
     DkQueueMaker qm;
     dkQueueMakerDefaults(&qm, g_device);
@@ -821,6 +881,57 @@ static void build_frame_view(void) {
 static void ndc(float px, float py, float* ox, float* oy) {
     *ox = ((g_offX + px * g_scale) / FB_WIDTH) * 2.0f - 1.0f;
     *oy = 1.0f - ((g_offY + py * g_scale) / FB_HEIGHT) * 2.0f;
+}
+
+static int emit_quad(Vtx* verts, float x0, float y0, float x1, float y1, float u0, float v0,
+                     float u1, float v1, uint8_t r, uint8_t g, uint8_t b, uint8_t a,
+                     float effect, float p0, float p1, float p2, float p3);
+
+// 5x7 uppercase font for the settings toggle row.
+static const unsigned char kFont5x7[27][7] = {
+    {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11}, {0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E},
+    {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}, {0x1E,0x11,0x11,0x11,0x11,0x11,0x1E},
+    {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F}, {0x1F,0x10,0x10,0x1E,0x10,0x10,0x10},
+    {0x0E,0x11,0x10,0x17,0x11,0x11,0x0F}, {0x11,0x11,0x11,0x1F,0x11,0x11,0x11},
+    {0x0E,0x04,0x04,0x04,0x04,0x04,0x0E}, {0x07,0x02,0x02,0x02,0x02,0x12,0x0C},
+    {0x11,0x12,0x14,0x18,0x14,0x12,0x11}, {0x10,0x10,0x10,0x10,0x10,0x10,0x1F},
+    {0x11,0x1B,0x15,0x15,0x11,0x11,0x11}, {0x11,0x19,0x15,0x13,0x11,0x11,0x11},
+    {0x0E,0x11,0x11,0x11,0x11,0x11,0x0E}, {0x1E,0x11,0x11,0x1E,0x10,0x10,0x10},
+    {0x0E,0x11,0x11,0x11,0x15,0x12,0x0D}, {0x1E,0x11,0x11,0x1E,0x14,0x12,0x11},
+    {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E}, {0x1F,0x04,0x04,0x04,0x04,0x04,0x04},
+    {0x11,0x11,0x11,0x11,0x11,0x11,0x0E}, {0x11,0x11,0x11,0x11,0x11,0x0A,0x04},
+    {0x11,0x11,0x11,0x15,0x15,0x1B,0x11}, {0x11,0x11,0x0A,0x04,0x0A,0x11,0x11},
+    {0x11,0x11,0x0A,0x04,0x04,0x04,0x04}, {0x1F,0x01,0x02,0x04,0x08,0x10,0x1F},
+    {0x00,0x04,0x04,0x00,0x04,0x04,0x00},
+};
+
+static void emit_text(Vtx* verts, int* n, int cap, const char* text, float x, float y,
+                      float scale, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    for (const char* p = text; *p; p++) {
+        char c = *p;
+        if (c == ' ') {
+            x += 4.0f * scale;
+            continue;
+        }
+        int gi = (c == ':') ? 26 : (c >= 'A' && c <= 'Z') ? (c - 'A') : -1;
+        if (gi < 0) {
+            x += 6.0f * scale;
+            continue;
+        }
+        for (int row = 0; row < 7; row++) {
+            unsigned char bits = kFont5x7[gi][row];
+            for (int col = 0; col < 5; col++) {
+                if (!(bits & (1u << (4 - col)))) continue;
+                if (*n + 6 > cap) return;
+                float px = x + col * scale;
+                float py = y + row * scale;
+                emit_quad(verts + *n, px, py, px + scale, py + scale, 0, 0, 1, 1, r, g, b, a,
+                          0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+                *n += 6;
+            }
+        }
+        x += 6.0f * scale;
+    }
 }
 
 static int emit_quad(Vtx* verts, float x0, float y0, float x1, float y1, float u0, float v0,
@@ -994,6 +1105,13 @@ int main(int argc, char** argv) {
     // Load the save file before the first tick, so the frame's start events
     // see the saved values.
     ini_load_file();
+    prompts_set_path(path);
+    prompts_load();
+    // Start the virtual cursor on the New Game button so A starts a game.
+    if (start_frame == 4) {
+        g_mouseX = 186.0f;
+        g_mouseY = 504.0f;
+    }
 
     // Sound bank: the game's own Ogg samples. A missing file leaves the game
     // silent instead of stopping it.
@@ -1038,8 +1156,8 @@ int main(int argc, char** argv) {
     dkColorStateSetBlendEnable(&color, 0, true);
     // dkBlendStateDefaults already uses SrcAlpha/InvSrcAlpha for colour and
     // One/Zero for alpha. Only the two ink states need other factors.
-    DkBlendState blends[3];
-    for (int i = 0; i < 3; i++) dkBlendStateDefaults(&blends[i]);
+    DkBlendState blends[4];
+    for (int i = 0; i < 4; i++) dkBlendStateDefaults(&blends[i]);
     // Fusion ink 9 (add): glBlendFunc(SRC_ALPHA, ONE), i.e. src*a + dst.
     // Fusion ink 11 (subtract): REVERSE_SUBTRACT with glBlendFunc(DST_COLOR,
     // ONE), i.e. dst - src*dst. Both verified against Anaconda's player.
@@ -1048,6 +1166,13 @@ int main(int argc, char** argv) {
     blends[2].colorBlendOp = DkBlendOp_RevSub;
     blends[2].srcColorBlendFactor = DkBlendFactor_DstColor;
     blends[2].dstColorBlendFactor = DkBlendFactor_One;
+    // PixelScaler grid: dst - grid, alpha unchanged.
+    blends[3].colorBlendOp = DkBlendOp_RevSub;
+    blends[3].srcColorBlendFactor = DkBlendFactor_One;
+    blends[3].dstColorBlendFactor = DkBlendFactor_One;
+    blends[3].alphaBlendOp = DkBlendOp_Add;
+    blends[3].srcAlphaBlendFactor = DkBlendFactor_Zero;
+    blends[3].dstAlphaBlendFactor = DkBlendFactor_One;
     DkColorWriteState write;
     dkColorWriteStateDefaults(&write);
     DkRasterizerState raster;
@@ -1084,7 +1209,7 @@ int main(int argc, char** argv) {
         int iy = (held & HidNpadButton_StickLUp) ? -1 : (held & HidNpadButton_StickLDown) ? 1 : 0;
         HidAnalogStickState stick = padGetStickPos(&pad, 0);
         mx += (float)ix * 7.0f + (float)stick.x / 32768.0f * 9.0f;
-        my += (float)iy * 7.0f + (float)stick.y / 32768.0f * 9.0f;
+        my += (float)iy * 7.0f - (float)stick.y / 32768.0f * 9.0f;
         size_t touch_count = 0;
         if (hidGetTouchScreenStates(&touch, 1) == 1 && touch.count > 0) {
             touch_count = touch.count;
@@ -1099,7 +1224,19 @@ int main(int argc, char** argv) {
         g_mouseY = my;
 
         bool click = (down & HidNpadButton_A) != 0 || touch_count > 0;
-        if (click && !g_mouseDown) fnac_mouse_button(0, 1);
+        bool click_edge = click && !g_mouseDown;
+        bool on_toggle = false;
+        if (click_edge && fnac_frame() == 4 && fnac_scroll_x() >= 500) {
+            float fx = g_mouseX + (float)fnac_scroll_x();
+            float fy = g_mouseY;
+            if (fx >= TOGGLE_X && fx < TOGGLE_X + TOGGLE_W &&
+                fy >= TOGGLE_Y && fy < TOGGLE_Y + TOGGLE_H) {
+                g_showPrompts = !g_showPrompts;
+                prompts_save();
+                on_toggle = true;
+            }
+        }
+        if (click && !g_mouseDown && !on_toggle) fnac_mouse_button(0, 1);
         if (!click && g_mouseDown) fnac_mouse_button(0, 0);
         g_mouseDown = click;
         fnac_mouse_move(g_mouseX, g_mouseY);
@@ -1154,6 +1291,11 @@ int main(int argc, char** argv) {
             last_frame = this_frame;
             g_frameUploads = 0;
             g_frameFails = 0;
+            if (this_frame == 4) {
+                // Put the cursor on New Game so A starts a new game.
+                g_mouseX = 186.0f;
+                g_mouseY = 504.0f;
+            }
         }
 
         dkCmdBufClear(g_cmdbuf);
@@ -1172,6 +1314,10 @@ int main(int argc, char** argv) {
                 ensure_texture(sprites[i].key_image);
         }
         if (ticks == 1) boot_log("first sprites", (long)count);
+        int32_t grid_image = fnac_frame_shader_image();
+        bool zoom4 = fnac_frame_shader() == 7 && grid_image >= 0 &&
+                     grid_image < (int32_t)g_assetCount;
+        if (zoom4) ensure_texture((uint32_t)grid_image);
 
         int vn = 0;
         uint32_t bgc = fnac_background();
@@ -1192,15 +1338,37 @@ int main(int argc, char** argv) {
             g_quad_image[drawn] = s.image;
             g_quad_mode[drawn] = s.mode < 3 ? (int)s.mode : 0;
             g_quad_sprite[drawn] = (int)i;
-            emit_quad(verts + vn, (float)s.x, (float)s.y, (float)(s.x + s.width),
-                      (float)(s.y + s.height), s.u0, s.v0, s.u1, s.v1,
+            float sx = (float)s.x, sy = (float)s.y;
+            float sw = (float)s.width, sh = (float)s.height;
+            if (zoom4) {
+                sx *= 4.0f;
+                sy *= 4.0f;
+                sw *= 4.0f;
+                sh *= 4.0f;
+            }
+            emit_quad(verts + vn, sx, sy, sx + sw, sy + sh, s.u0, s.v0, s.u1, s.v1,
                       s.tr, s.tg, s.tb, s.alpha, (float)s.effect, s.p0, s.p1, s.p2, s.p3);
             vn += 6;
             drawn++;
         }
 
+        // Dreamscape: frame shader 7 (PixelScaler.fx) zooms the top-left
+        // 256x192 region 4x and subtracts a scanline grid image.
+        int32_t scroll_x = fnac_scroll_x();
+        bool settings_visible = (this_frame == 4 && scroll_x >= 500);
+        float toggle_x = TOGGLE_X - (float)scroll_x;
+        const float toggle_y = TOGGLE_Y;
+        int grid_start = -1;
+        if (zoom4) {
+            grid_start = vn;
+            emit_quad(verts + vn, 0.0f, 0.0f, (float)g_gameW, (float)g_gameH,
+                      0.0f, 0.0f, 1.0f, 1.0f, 255, 255, 255, 255);
+            vn += 6;
+        }
+
         // Controller prompts: a small legend at the bottom right and an A
-        // icon right of each visible menu button.
+        // icon right of each visible menu button. The settings row stays
+        // visible even when prompts are off, so they can be turned back on.
         bool text_active = fnac_text_active() != 0;
         struct LegendItem { int icon; int label; };
         LegendItem items[5];
@@ -1241,15 +1409,38 @@ int main(int argc, char** argv) {
         }
         float barX0 = (float)g_gameW - 8.0f - totalW - 8.0f;
         float barY0 = (float)g_gameH - 30.0f;
-        int bar_start = vn;
-        if (g_promptTex.ready) {
+        bool prompts_on = g_showPrompts && g_promptTex.ready;
+        int white_start = vn;
+        if (prompts_on) {
             emit_quad(verts + vn, barX0, barY0, (float)g_gameW - 4.0f, (float)g_gameH - 4.0f,
                       0.0f, 0.0f, 1.0f, 1.0f, 0, 0, 0, 150);
             vn += 6;
         }
+        if (settings_visible) {
+            emit_quad(verts + vn, toggle_x, toggle_y, toggle_x + TOGGLE_W,
+                      toggle_y + TOGGLE_H, 0.0f, 0.0f, 1.0f, 1.0f, 255, 255, 255, 110);
+            vn += 6;
+            emit_quad(verts + vn, toggle_x + 2.0f, toggle_y + 2.0f,
+                      toggle_x + TOGGLE_W - 2.0f, toggle_y + TOGGLE_H - 2.0f,
+                      0.0f, 0.0f, 1.0f, 1.0f, 12, 12, 12, 225);
+            vn += 6;
+            const char* label = g_showPrompts ? "PROMPTS: ON" : "PROMPTS: OFF";
+            float tx = toggle_x + (g_showPrompts ? 40.0f : 10.0f);
+            emit_text(verts, &vn, PROMPT_VERTICES, label, tx, toggle_y + 13.0f, 2.0f,
+                      240, 240, 240, 255);
+        }
+        int white_count = vn - white_start;
         int prompt_start = vn;
-        int bar_count = prompt_start - bar_start;
-        if (g_promptTex.ready) {
+        if (prompts_on) {
+            if (settings_visible) {
+                const PromptRect& ar = kPromptRects[PROMPT_ICON_A];
+                emit_quad(verts + vn, toggle_x + 10.0f, toggle_y + 9.0f,
+                          toggle_x + 32.0f, toggle_y + 31.0f,
+                          (float)ar.x / PROMPT_ATLAS_W, (float)ar.y / PROMPT_ATLAS_H,
+                          (float)(ar.x + ar.w) / PROMPT_ATLAS_W,
+                          (float)(ar.y + ar.h) / PROMPT_ATLAS_H, 255, 255, 255, 255);
+                vn += 6;
+            }
             float x = barX0 + 8.0f;
             float y = barY0 + 5.0f;
             for (int i = 0; i < item_count; i++) {
@@ -1272,7 +1463,7 @@ int main(int argc, char** argv) {
             }
             if (this_frame == 4) {
                 const PromptRect& ar = kPromptRects[PROMPT_ICON_A];
-                for (size_t i = 0; i < count && vn + 6 <= MAX_SPRITES * 6 + 120; i++) {
+                for (size_t i = 0; i < count && vn + 6 <= PROMPT_VERTICES; i++) {
                     FnacSprite& s = sprites[i];
                     if (s.width >= 200 && s.width <= 420 && s.height >= 40 &&
                         s.height <= 80 && s.x < 120 && s.y > 400) {
@@ -1314,7 +1505,7 @@ int main(int argc, char** argv) {
         dkCmdBufBindVtxBufferState(g_cmdbuf, vtxbuf, 1);
         dkCmdBufBindVtxBuffer(g_cmdbuf, 0, g_vertexAddr, PROMPT_VERTICES * sizeof(Vtx));
         dkCmdBufBindImageDescriptorSet(g_cmdbuf, g_descAddr, MAX_IMAGES);
-        dkCmdBufBindSamplerDescriptorSet(g_cmdbuf, g_samplerAddr, 1);
+                    dkCmdBufBindSamplerDescriptorSet(g_cmdbuf, g_samplerAddr, 2);
 
         dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 0, dkMakeTextureHandle(WHITE_SLOT, 0));
         dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 1, dkMakeTextureHandle(WHITE_SLOT, 0));
@@ -1326,14 +1517,26 @@ int main(int argc, char** argv) {
                 key = s.key_image;
             dkCmdBufBindBlendState(g_cmdbuf, 0, &blends[g_quad_mode[i]]);
             dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 0,
-                                dkMakeTextureHandle(g_quad_image[i], 0));
-            dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 1, dkMakeTextureHandle(key, 0));
+                                dkMakeTextureHandle(g_quad_image[i], zoom4 ? 1 : 0));
+            dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 1,
+                                dkMakeTextureHandle(key, zoom4 ? 1 : 0));
             dkCmdBufDraw(g_cmdbuf, DkPrimitive_Triangles, 6, 1, g_quad_start[i], 0);
+        }
+        if (grid_start >= 0) {
+            // Subtract the scanline grid from the zoomed scene.
+            dkCmdBufBindBlendState(g_cmdbuf, 0, &blends[3]);
+            dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 0,
+                                dkMakeTextureHandle((uint32_t)grid_image, 1));
+            dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 1,
+                                dkMakeTextureHandle(WHITE_SLOT, 1));
+            dkCmdBufDraw(g_cmdbuf, DkPrimitive_Triangles, 6, 1, (uint32_t)grid_start, 0);
         }
         dkCmdBufBindBlendState(g_cmdbuf, 0, &blend);
         dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 0, dkMakeTextureHandle(WHITE_SLOT, 0));
         dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 1, dkMakeTextureHandle(WHITE_SLOT, 0));
-        if (bar_count > 0) dkCmdBufDraw(g_cmdbuf, DkPrimitive_Triangles, (uint32_t)bar_count, 1, bar_start, 0);
+        if (white_count > 0)
+            dkCmdBufDraw(g_cmdbuf, DkPrimitive_Triangles, (uint32_t)white_count, 1,
+                         (uint32_t)white_start, 0);
         if (prompt_count > 0) {
             dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 0, dkMakeTextureHandle(PROMPT_SLOT, 0));
             dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 1, dkMakeTextureHandle(PROMPT_SLOT, 0));

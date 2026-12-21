@@ -4,6 +4,48 @@ Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`).
 
+## 2026-12-21 — Menu A, Dreamscape look and movement, prompt toggle
+
+Fixes after the 1216i hardware report (A did not start New Game, Dreamscape
+looked tiny and bright, the stick only moved up/left, prompts needed a toggle):
+
+- **Menu A.** The virtual cursor starts on the New Game button center
+  (186, 504) when frame 4 loads, so A clicks it like a touch. Headless click
+  at that point jumps to frame 6 `New Game` at tick 24.
+- **Settings panel / scroll.** Parsed frame chunks 13122 (virtual rect) and
+  13129 (frame shader; shader id and parameters). Added view scroll state and
+  `-3/8` / `-3/9` CenterDisplayX/Y with the Chowdren clamp (`value - window/2`,
+  clamped to virtual size - window). Sprites, counters, text and mouse hit
+  tests subtract/use the scroll. Headless: clicking Settings (955, 699) sets
+  Button 5 flag 1 and the view scroll reaches 1023 near the panel end.
+- **Dreamscape look.** Frames 22/25/28/31/34 enable `PixelScaler.fx` with the
+  PixelGrid image (image index 505, 1024x768). The NRO now draws those frames
+  with all sprite rects scaled 4x, nearest sampling, and a fullscreen grid quad
+  using a reverse-subtract blend (`dst - grid`), so the 256x192 scene fills the
+  screen with dark scanlines like the original.
+- **Dreamscape movement.** `2/1` Set position now treats the first field as an
+  object info id (first live instance) instead of an instance handle, and
+  `2/-23` IsOverlappingBackdrop now requires `obstacle != 0` instead of
+  `collision != 0 || obstacle != 0`. Headless frame 22: W (64,319), A (63,320),
+  S (64,321), D (65,320) from Mary at (64,320). Fixed the analog stick mouse Y
+  sign (libnx positive Y is up).
+- **Negated animation condition scope.** A negated `2/-3` now keeps instances
+  whose animation is not the value, instead of emptying the scope and dropping
+  the event's picked objects. This fixed Settings button clicks (Button 5 flag
+  and values now change).
+- **Prompt toggle.** Added a `PROMPTS: ON/OFF` row to the settings panel below
+  Settings Button 2 (frame 1728, 528; 220x40) drawn with a small 5x7 font.
+  A or touch toggles it; prompts are on by default and the choice is saved in
+  `fnac3_prompts.cfg` next to `game.fnac`.
+- Checks: `cargo build --release -p fnac-decompile`; decompile with 0 warnings;
+  headless frame 4 New Game jump at tick 24; Settings scroll to 1023; frame 22
+  W/A/S/D movement; `python scripts/audit.py`; `bash scripts/build-nro.sh`.
+  The NRO title is `FNAC3 1216j` (888,888 bytes, MD5
+  `a5bbb140bcacc13c8aa660bc2a0ba6ff`); `game.fnac` is 3,286,639 bytes, MD5
+  `1a0ccf53486537d7390fd135a2bd0034`. Both are copied to
+  `dist/sd/switch/fnac3/`. Not checked on Switch hardware: Dreamscape
+  rendering, menu A, settings toggle and scroll need a hardware run.
+
 ## 2026-12-20 — New Game black screen, Dreamscape sensors, controller prompts
 
 Fixes after the 1216h hardware report (black screen after the last dialogue

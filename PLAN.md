@@ -40,7 +40,33 @@ and risk. A high impact with a low effort goes first.
 - **Hardware sixth.** A readable Menu is the first useful hardware test. The
   old preview NRO already proved the toolchain and image path.
 
-## Latest fixes (2026-12-20, build 1216i)
+## Latest fixes (2026-12-21, build 1216j)
+
+- **Menu A starts New Game.** The virtual cursor now starts on the New Game
+  button center (186, 504) when frame 4 opens, so A clicks it without touch.
+  Headless: click at that point jumps to frame 6 `New Game` at tick 24.
+- **Settings panel and scroll.** Frame chunk 13122 (virtual frame rect) and
+  13129 (frame shader) are parsed. `-3/8` / `-3/9` CenterDisplayX/Y now scroll
+  the view with the original clamp; sprites, text and mouse hit tests use the
+  scroll. Clicking Settings now slides the panel in to scroll 1023.
+- **Dreamscape look.** Frame 22/25/28/31/34 enable shader 7 `PixelScaler.fx`
+  with the `PixelGrid` image (image index 505). The Switch frontend draws those
+  frames at 4x with the nearest sampler, then subtracts the 1024x768 grid over
+  the game window, matching the original 256x192 virtual screen.
+- **Dreamscape movement.** `2/1` now resolves the parent field as object info
+  (first live instance) instead of an instance handle, and `2/-23` only blocks
+  on obstacle backdrops (`obstacle != 0`), not decorative collision tiles.
+  Headless: W, A, S and D each move Mary one pixel in frame 22. The left stick
+  analog Y for the virtual mouse is also corrected (positive is up).
+- **Negated animation condition scope.** `2/-3` with negation is now per
+  instance, so events such as the Settings button click keep their picked
+  button and their flag/value actions run.
+- **Prompt toggle.** The settings panel now has a `PROMPTS: ON/OFF` row
+  (frame coords 1728, 528) with the A icon. A or touch toggles it; prompts stay
+  on by default and the choice is saved in `fnac3_prompts.cfg` next to
+  `game.fnac`.
+
+## Fixes in build 1216i
 
 - **New Game cutscene no longer freezes after the last dialogue line.**
   `-4/0` SetTimer now clears the timer condition latches. Frame 6 event 11

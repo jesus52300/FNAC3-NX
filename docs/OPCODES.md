@@ -41,7 +41,7 @@ Conditions:
 | `2/-17`, `2/-16` | compare X / compare Y |
 | `2/-1` | compare current animation frame |
 | `2/-14`, `2/-4` | collision / overlapping object |
-| `2/-23` | active overlaps a backdrop with collision enabled |
+| `2/-23` | active overlaps a solid obstacle backdrop (obstacle flag set, not decorative collision) |
 | `7/-81` | compare counter value |
 | `-2/-1`, `-2/-8` | Sound: sample not playing / channel not playing |
 
@@ -54,8 +54,10 @@ Actions:
 | `-4/1` | fire timer event after a delay |
 | `-1/0` | comment / group marker (does nothing) |
 | `-1/6`, `-1/7` | activate group, deactivate group |
-| `2/1`, `2/2`, `2/3` | set position, X, Y (`2/1` adds the parent object position when the first field is > 0) |
+| `-3/8`, `-3/9` | center display X / Y: scroll the frame view, clamped to the virtual frame size |
+| `2/1`, `2/2`, `2/3` | set position, X, Y (`2/1` adds the position of the first live instance of the parent object info when the first field is > 0) |
 | `2/17`, `2/23` | change animation, set direction |
+| `2/-3` negation | animation is not N is evaluated per instance so event actions keep their picked object |
 | `2/24`, `2/26`, `2/27`, `7/24`, `7/26`, `7/27`, `33/24`, `33/26`, `33/27` | destroy, hide, show (generic actions for Active, Counter and Text Blitter) |
 | `2/60`, `7/60` | move in front of the object parameter |
 | `2/64`, `7/64` | set effect parameter |

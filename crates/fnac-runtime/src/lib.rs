@@ -327,6 +327,39 @@ pub extern "C" fn fnac_sounds(out: *mut FnacSound, cap: usize) -> usize {
     n
 }
 
+/// Current frame view scroll (CenterDisplayX/Y).
+#[no_mangle]
+pub extern "C" fn fnac_scroll_x() -> i32 {
+    unsafe { state().map(|s| s.rt.scroll_x).unwrap_or(0) }
+}
+
+#[no_mangle]
+pub extern "C" fn fnac_scroll_y() -> i32 {
+    unsafe { state().map(|s| s.rt.scroll_y).unwrap_or(0) }
+}
+
+/// Active frame shader index, or -1 when the frame has no shader.
+#[no_mangle]
+pub extern "C" fn fnac_frame_shader() -> i32 {
+    unsafe {
+        state()
+            .and_then(|s| s.rt.frame_shader())
+            .map(|v| v as i32)
+            .unwrap_or(-1)
+    }
+}
+
+/// Image bank index of the active frame shader's first image parameter, or -1.
+#[no_mangle]
+pub extern "C" fn fnac_frame_shader_image() -> i32 {
+    unsafe {
+        state()
+            .and_then(|s| s.rt.frame_shader_image())
+            .map(|v| v as i32)
+            .unwrap_or(-1)
+    }
+}
+
 /// Fill up to `cap` sprites and return the number written.
 #[no_mangle]
 pub extern "C" fn fnac_sprites(out: *mut Sprite, cap: usize) -> usize {

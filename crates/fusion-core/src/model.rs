@@ -224,6 +224,19 @@ pub struct Frame {
     pub width: i32,
     pub height: i32,
     pub background: u32,
+    /// Fusion virtual size rectangle (frame chunk 13122). It sets the scroll
+    /// area for CenterDisplayX/Y.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub virtual_left: i32,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub virtual_top: i32,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub virtual_right: i32,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub virtual_bottom: i32,
+    /// Frame effect (chunk 13129). `None` means no frame shader.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub frame_effect: Option<FrameEffect>,
     pub layers: Vec<Layer>,
     pub instances: Vec<Instance>,
     pub events: Vec<EventGroup>,
@@ -234,6 +247,15 @@ pub struct Frame {
 /// One event group of a frame. Fusion stores groups as event markers
 /// (`-1/-10` start, `-1/-11` end); the decompiler turns them into this list
 /// and tags every event with its group path.
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct FrameEffect {
+    /// Index into `Game::shaders`.
+    pub shader: u16,
+    /// Raw 4-byte parameter values in shader order.
+    pub params: Vec<u32>,
+}
+
 #[derive(Debug, Clone, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct GroupDef {

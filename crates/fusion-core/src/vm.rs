@@ -196,6 +196,10 @@ pub struct Runtime<'a> {
     /// left stick, the touch screen and the A button.
     pub mouse_x: f32,
     pub mouse_y: f32,
+    /// View scroll in frame coordinates (CenterDisplayX/Y). Sprites, text and
+    /// hit tests subtract this offset.
+    pub scroll_x: i32,
+    pub scroll_y: i32,
     pub mouse_left: bool,
     pub mouse_left_pressed: bool,
     pub mouse_right_pressed: bool,
@@ -288,6 +292,8 @@ impl<'a> Runtime<'a> {
             prev_keys_down: [false; 256],
             mouse_x: 512.0,
             mouse_y: 384.0,
+            scroll_x: 0,
+            scroll_y: 0,
             mouse_left: false,
             mouse_left_pressed: false,
             mouse_right_pressed: false,
@@ -324,6 +330,51 @@ impl<'a> Runtime<'a> {
         self.game.frames.get(self.frame_index)
     }
 
+    /// Virtual frame size from chunk 13122, falling back to the window size.
+    pub fn virtual_rect(&self) -> (i32, i32, i32, i32) {
+        let ww = self.game.meta.window_width;
+        let wh = self.game.meta.window_height;
+        if let Some(f) = self.frame() {
+            if f.virtual_right > f.virtual_left && f.virtual_bottom > f.virtual_top {
+                return (f.virtual_left, f.virtual_top, f.virtual_right, f.virtual_bottom);
+            }
+        }
+        (0, 0, ww, wh)
+    }
+
+    pub fn center_display_x(&mut self, value: i32) {
+        let ww = self.game.meta.window_width;
+        let (left, _, right, _) = self.virtual_rect();
+        let max = (right - left - ww).max(0);
+        self.scroll_x = (value - ww / 2 - left).clamp(0, max);
+    }
+
+    pub fn center_display_y(&mut self, value: i32) {
+        let wh = self.game.meta.window_height;
+        let (_, top, _, bottom) = self.virtual_rect();
+        let max = (bottom - top - wh).max(0);
+        self.scroll_y = (value - wh / 2 - top).clamp(0, max);
+    }
+
+    /// Active frame shader index, if the frame enables one.
+    pub fn frame_shader(&self) -> Option<u16> {
+        self.frame().and_then(|f| f.frame_effect.as_ref()).map(|e| e.shader)
+    }
+
+    /// First image parameter of the active frame shader, as an image bank
+    /// index. Used by the Switch frontend for the PixelScaler grid overlay.
+    pub fn frame_shader_image(&self) -> Option<u16> {
+        let effect = self.frame()?.frame_effect.as_ref()?;
+        let shader = self.game.shaders.get(effect.shader as usize)?;
+        for (i, p) in shader.params.iter().enumerate() {
+            if p.kind == 3 {
+                let handle = *effect.params.get(i)? as u16;
+                return self.image_index(handle).map(|v| v as u16);
+            }
+        }
+        None
+    }
+
     /// Build the object list for the current frame from the frame's placed
     /// instances and each object definition's defaults.
     pub fn start_frame(&mut self) {
@@ -335,6 +386,8 @@ impl<'a> Runtime<'a> {
         self.loop_stop = false;
         self.timer_fired.clear();
         self.timer_every.clear();
+        self.scroll_x = 0;
+        self.scroll_y = 0;
         self.group_active.clear();
         self.default_layers.clear();
         self.ticks = 0;
@@ -704,8 +757,8 @@ impl<'a> Runtime<'a> {
                     image: inst.image,
                     alpha: alpha as u8,
                     _pad: 0,
-                    x: inst.x - inst.offset_x,
-                    y: inst.y - inst.offset_y,
+                    x: inst.x - inst.offset_x - self.scroll_x,
+                    y: inst.y - inst.offset_y - self.scroll_y,
                     width: inst.width,
                     height: inst.height,
                     mode,
@@ -845,16 +898,16 @@ impl<'a> Runtime<'a> {
             .collect();
         let total: i32 = glyphs.iter().map(|s| s.width).sum();
         let mut x = if counter.width > 0 {
-            inst.x + (counter.width - total).max(0)
+            inst.x + (counter.width - total).max(0) - self.scroll_x
         } else {
-            inst.x
+            inst.x - self.scroll_x
         };
         for mut glyph in glyphs {
             if *n >= out.len() {
                 break;
             }
-            glyph.x = x;
-            glyph.y = inst.y;
+            glyph.x = x - self.scroll_x;
+            glyph.y = inst.y - self.scroll_y;
             out[*n] = glyph;
             *n += 1;
             x += out[*n - 1].width;
@@ -910,8 +963,8 @@ impl<'a> Runtime<'a> {
                     image: atlas as u16,
                     alpha: alpha as u8,
                     _pad: 0,
-                    x: inst.x + x,
-                    y: inst.y + y,
+                    x: inst.x + x - self.scroll_x,
+                    y: inst.y + y - self.scroll_y,
                     width: cw,
                     height: ch,
                     mode,
@@ -1099,12 +1152,14 @@ impl<'a> Runtime<'a> {
             if inst.object_info != object_info || !inst.visible {
                 continue;
             }
-            let left = (inst.x - inst.offset_x) as f32;
-            let top = (inst.y - inst.offset_y) as f32;
-            if self.mouse_x < left
-                || self.mouse_x >= left + inst.width as f32
-                || self.mouse_y < top
-                || self.mouse_y >= top + inst.height as f32
+            let left = (inst.x - inst.offset_x - self.scroll_x) as f32;
+            let top = (inst.y - inst.offset_y - self.scroll_y) as f32;
+            let mx = self.mouse_x + self.scroll_x as f32;
+            let my = self.mouse_y + self.scroll_y as f32;
+            if mx < left
+                || mx >= left + inst.width as f32
+                || my < top
+                || my >= top + inst.height as f32
             {
                 continue;
             }

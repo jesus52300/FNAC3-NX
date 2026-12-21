@@ -490,12 +490,23 @@ impl<'a> Runtime<'a> {
             (2, -3) => {
                 let info = cond.object_info;
                 let want = self.param_index(&cond.params, 0).map(|v| v as u16);
+                // Negation applies per instance: keep instances whose
+                // animation is not `want`, instead of emptying the scope.
+                let neg = cond.other_flags & 0x01 != 0;
                 let cands = scope.resolve(self, info);
                 let mut keep = Vec::new();
                 for h in cands {
                     if self
                         .instance(h)
-                        .map(|i| want.map_or(false, |w| i.animation == w))
+                        .map(|i| {
+                            want.map_or(false, |w| {
+                                if neg {
+                                    i.animation != w
+                                } else {
+                                    i.animation == w
+                                }
+                            })
+                        })
                         .unwrap_or(false)
                     {
                         keep.push(h);
@@ -671,7 +682,12 @@ impl<'a> Runtime<'a> {
                 return Err(missing(key));
             }
         };
-        Ok(if negate && !matches!((cond.object_type, cond.num), (2, -42) | (2, -27) | (33, -42)) {
+        Ok(if negate
+            && !matches!(
+                (cond.object_type, cond.num),
+                (2, -42) | (2, -27) | (33, -42) | (2, -3)
+            )
+        {
             !result
         } else {
             result
@@ -1045,7 +1061,11 @@ impl<'a> Runtime<'a> {
                     // sit at offset 0..1 around Mary through this field.
                     let parent = ints[0];
                     let (px, py) = if parent > 0 {
-                        self.instance(parent as u16)
+                        // The field stores an object info id, not an instance
+                        // handle. Use the first live instance of that object.
+                        self.instances_of(parent as u16)
+                            .first()
+                            .and_then(|h| self.instance(*h))
                             .map(|i| (i.x, i.y))
                             .unwrap_or((0, 0))
                     } else {
@@ -1259,8 +1279,20 @@ impl<'a> Runtime<'a> {
             (-2, _) => {}
             // Window title (Window Control object).
             (36, 98) => {}
-            // Display settings: no menu bar or window on the Switch.
-            (-3, 8) | (-3, 9) | (-3, 19) | (-3, 20) => {}
+            // Center display: scroll the frame view, clamped to the virtual
+            // frame size like the original runtime.
+            (-3, 8) => {
+                if let Ok(v) = self.eval_param_number(&action.params, 0, scope) {
+                    self.center_display_x(v as i32);
+                }
+            }
+            (-3, 9) => {
+                if let Ok(v) = self.eval_param_number(&action.params, 0, scope) {
+                    self.center_display_y(v as i32);
+                }
+            }
+            // Enable/disable vsync: no need on the Switch.
+            (-3, 19) | (-3, 20) => {}
             // Create object at X/Y. The position block ends with the object
             // handle and an optional parent handle; the parent decides the layer.
             (-5, 0) => {
@@ -2249,10 +2281,12 @@ impl<'a> Runtime<'a> {
             if def.object_type > 1 {
                 continue;
             }
+            // Only obstacle backdrops block movement. Decorative floor
+            // tiles have collision enabled but obstacle 0.
             let collide = def
                 .backdrop
                 .as_ref()
-                .map(|bd| bd.collision != 0 || bd.obstacle != 0)
+                .map(|bd| bd.obstacle != 0)
                 .unwrap_or(false);
             if !collide {
                 continue;
