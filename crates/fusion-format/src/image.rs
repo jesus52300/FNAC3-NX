@@ -122,9 +122,9 @@ pub fn decode(
                     rgba[o] = r;
                     rgba[o + 1] = g;
                     rgba[o + 2] = b;
-                    // Fusion compares the output BGR against the RGB of the
-                    // stored transparent colour.
-                    let keyed = b == key_r && g == key_g && r == key_b;
+                    // The stored transparent colour is RGB (0x00BBGGRR); the
+                    // image rows store B, G, R bytes.
+                    let keyed = r == key_r && g == key_g && b == key_b;
                     rgba[o + 3] = if keyed { 0 } else { 255 };
                 }
             }
@@ -160,7 +160,7 @@ pub fn decode(
                     if has_alpha || flags & 0x80 != 0 {
                         rgba[o + 3] = a;
                     } else {
-                        let keyed = b == key_r && g == key_g && r == key_b;
+                        let keyed = r == key_r && g == key_g && b == key_b;
                         rgba[o + 3] = if keyed { 0 } else { 255 };
                     }
                 }

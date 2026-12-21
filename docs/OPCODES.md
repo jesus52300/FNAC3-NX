@@ -81,9 +81,11 @@ Actions:
 | `32/95` | Layer: sort by Y (decreasing) (ACE 15 + 80) |
 
 Expressions: constants, strings, global value, frame width/height/number,
- timer value, object count, object X/Y/left/right/top/bottom/width/height,
- animation frame/number, direction, alterable value/string, alpha, layer and
- counter value. Arithmetic is parsed with the Fusion precedence (`+ -`, then
+ frame view (`-3/2` view left X = `scroll_x`, `-3/4` view top Y = `scroll_y`,
+ `-3/5` view bottom Y = `scroll_y` + window height; the game uses these for
+ mouse tests and to keep dialogue boxes on screen), timer value, object count,
+ object X/Y/left/right/top/bottom/width/height, animation frame/number,
+ direction, alterable value/string, alpha, layer and counter value. Arithmetic is parsed with the Fusion precedence (`+ -`, then
  `* / mod`, then `^`) and the parenthesis items `-1/-1` and `-1/-2`, like
  Anaconda's evaluater. System functions `-1/1` Random (0..n-1), `-1/10`
  Sin and `-1/11` Cos (degrees), `-1/19` Left$, `-1/20` Right$, `-1/21` Mid$,

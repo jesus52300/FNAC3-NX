@@ -40,7 +40,30 @@ and risk. A high impact with a low effort goes first.
 - **Hardware sixth.** A readable Menu is the first useful hardware test. The
   old preview NRO already proved the toolchain and image path.
 
-## Latest fixes (2026-12-21, build 1216l)
+## Latest fixes (2026-12-21, build 1216m)
+
+- **Chroma-key transparency.** `image::decode` compared the stored RGB key
+  with swapped red and blue bytes, so sprites with a colour key (magenta or
+  green background, for example Dreamscape Mary 1366, Deepscape cat 2263 and
+  tiles 2483/2302/2277) drew as solid pink/green boxes. The 24-bit and 32-bit
+  paths now compare `r/g/b` to `key_r/key_g/key_b`; `assets.fnac` is rebuilt.
+- **Dialogue boxes off-screen.** Frame view expressions `-3/2` (view left X),
+  `-3/4` (view top Y) and `-3/5` (view bottom Y = scroll_y + window height)
+  now return the view scroll. The game sets the dialogue box and Text Blitter
+  Y to `F4 + 16` / `F4 + 24`, so the box was above the screen once the camera
+  scrolled. Headless frame 22: bed dialog `Whoa, hey!` and cat dialog
+  `Hello! It's me!` draw with the box at screen y 16 and glyphs at y 24.
+- **Deepscape frame rate.** Frames 23/26/29/32/35 have 1,451 visible sprites
+  (tile grid). The NRO culls sprites outside the game window and draws runs
+  of sprites with the same texture, blend mode and key texture in one draw
+  call.
+- **Cursor.** The yellow virtual cursor is drawn on the Menu (frame 4) only.
+- **L Run prompt.** The prompt atlas has the L button icon and a `RUN` label.
+  Deepscape frames 23/26/29/32/35 show `stick Move`, `X Interact`, `L Run`,
+  `+ Exit`. The `Continue` legend appears only when a Text Blitter is visible
+  on screen (`fnac_text_active` checks the view scroll and the 256x192 view).
+
+## Fixes in build 1216l
 
 - **Fine collision.** Preference bit 10 (`FineCollisions`) is read from the
   object common block. The decompiler builds bit-packed opacity masks for the

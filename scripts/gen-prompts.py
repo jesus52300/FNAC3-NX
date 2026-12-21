@@ -63,10 +63,10 @@ def decode_png(path):
             idat += chunk
         elif typ == b'IEND':
             break
-    if color_type != 3 or bit_depth != 8:
-        raise ValueError(f'{path}: expected 8-bit indexed PNG')
+    if color_type != 3 or bit_depth not in (1, 2, 4, 8):
+        raise ValueError(f'{path}: expected indexed PNG')
     raw = zlib.decompress(idat)
-    stride = w
+    stride = (w * bit_depth + 7) // 8
     rows = []
     prev = bytearray(stride)
     p = 0
@@ -95,7 +95,14 @@ def decode_png(path):
         prev = line
     pixels = []
     for row in rows:
-        for idx in row:
+        for x in range(w):
+            if bit_depth == 8:
+                idx = row[x]
+            else:
+                per_byte = 8 // bit_depth
+                byte = row[x // per_byte]
+                shift = 8 - bit_depth * (x % per_byte + 1)
+                idx = (byte >> shift) & ((1 << bit_depth) - 1)
             r, g, b = plte[idx]
             alpha = trns[idx] if trns and idx < len(trns) else 255
             pixels.append((255, 255, 255, alpha))
@@ -121,6 +128,7 @@ def main():
         ('ICON_X', 'switch_button_x.png'),
         ('ICON_Y', 'switch_button_y.png'),
         ('ICON_STICK', 'switch_stick_l.png'),
+        ('ICON_L', 'switch_button_l.png'),
         ('ICON_PLUS', 'switch_button_plus.png'),
         ('ICON_MINUS', 'switch_button_minus.png'),
     ]
@@ -136,7 +144,7 @@ def main():
         rects[name] = (i * cell, 0, cell, cell)
 
     rows = [
-        ['LBL_SELECT', 'LBL_MOVE', 'LBL_CONTINUE', 'LBL_INTERACT', 'LBL_EXIT'],
+        ['LBL_SELECT', 'LBL_MOVE', 'LBL_CONTINUE', 'LBL_INTERACT', 'LBL_EXIT', 'LBL_RUN'],
         ['LBL_TYPE', 'LBL_CLICK', 'LBL_BACK', 'LBL_SPACE'],
     ]
     text = {
@@ -149,6 +157,7 @@ def main():
         'LBL_CLICK': 'CLICK',
         'LBL_BACK': 'BACK',
         'LBL_SPACE': 'SPACE',
+        'LBL_RUN': 'RUN',
     }
     for row_idx, names in enumerate(rows):
         x = 2

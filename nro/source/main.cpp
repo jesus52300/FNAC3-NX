@@ -1338,14 +1338,10 @@ int main(int argc, char** argv) {
                         g_offY + g_gameH * g_scale, 0.0f, 0.0f, 1.0f, 1.0f, br, bg, bb, 255);
         int bg_vertices = vn;
 
-            int drawn = 0;
+        int drawn = 0;
         for (size_t i = 0; i < count; i++) {
             FnacSprite& s = sprites[i];
             if (s.image >= g_assetCount || !g_tex[s.image].ready) continue;
-            g_quad_start[drawn] = vn;
-            g_quad_image[drawn] = s.image;
-            g_quad_mode[drawn] = s.mode < 3 ? (int)s.mode : 0;
-            g_quad_sprite[drawn] = (int)i;
             float sx = (float)s.x, sy = (float)s.y;
             float sw = (float)s.width, sh = (float)s.height;
             if (zoom4) {
@@ -1354,6 +1350,15 @@ int main(int argc, char** argv) {
                 sw *= 4.0f;
                 sh *= 4.0f;
             }
+            // Deepscape frames have over a thousand tile sprites around the
+            // level; skip the ones outside the game window.
+            if (sx >= (float)g_gameW || sy >= (float)g_gameH ||
+                sx + sw <= 0.0f || sy + sh <= 0.0f)
+                continue;
+            g_quad_start[drawn] = vn;
+            g_quad_image[drawn] = s.image;
+            g_quad_mode[drawn] = s.mode < 3 ? (int)s.mode : 0;
+            g_quad_sprite[drawn] = (int)i;
             emit_quad(verts + vn, sx, sy, sx + sw, sy + sh, s.u0, s.v0, s.u1, s.v1,
                       s.tr, s.tg, s.tb, s.alpha, (float)s.effect, s.p0, s.p1, s.p2, s.p3);
             vn += 6;
@@ -1397,6 +1402,14 @@ int main(int argc, char** argv) {
             items[1] = {PROMPT_ICON_X, PROMPT_LBL_INTERACT};
             items[2] = {PROMPT_ICON_PLUS, PROMPT_LBL_EXIT};
             item_count = 3;
+        } else if (this_frame == 23 || this_frame == 26 || this_frame == 29 ||
+                   this_frame == 32 || this_frame == 35) {
+            // Deepscape frames use Shift (the L button) to run.
+            items[0] = {PROMPT_ICON_STICK, PROMPT_LBL_MOVE};
+            items[1] = {PROMPT_ICON_X, PROMPT_LBL_INTERACT};
+            items[2] = {PROMPT_ICON_L, PROMPT_LBL_RUN};
+            items[3] = {PROMPT_ICON_PLUS, PROMPT_LBL_EXIT};
+            item_count = 4;
         } else {
             items[0] = {PROMPT_ICON_A, PROMPT_LBL_CLICK};
             items[1] = {PROMPT_ICON_STICK, PROMPT_LBL_MOVE};
@@ -1493,11 +1506,14 @@ int main(int argc, char** argv) {
         }
         int prompt_count = vn - prompt_start;
 
-        // Cursor.
-        int cursor_start = vn;
-        emit_quad(verts + vn, g_mouseX - 6, g_mouseY - 6, g_mouseX + 6, g_mouseY + 6,
-                  0.0f, 0.0f, 1.0f, 1.0f, 255, 220, 40, 210);
-        vn += 6;
+        // Cursor: only on the menu, not in gameplay or the Dreamscape.
+        int cursor_start = -1;
+        if (this_frame == 4) {
+            cursor_start = vn;
+            emit_quad(verts + vn, g_mouseX - 6, g_mouseY - 6, g_mouseX + 6, g_mouseY + 6,
+                      0.0f, 0.0f, 1.0f, 1.0f, 255, 220, 40, 210);
+            vn += 6;
+        }
 
         int slot = dkQueueAcquireImage(g_queue, g_swapchain);
         dkCmdBufBindRenderTarget(g_cmdbuf, &g_fbView[slot], NULL);
@@ -1523,17 +1539,32 @@ int main(int argc, char** argv) {
         dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 0, dkMakeTextureHandle(WHITE_SLOT, 0));
         dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 1, dkMakeTextureHandle(WHITE_SLOT, 0));
         dkCmdBufDraw(g_cmdbuf, DkPrimitive_Triangles, bg_vertices, 1, 0, 0);
-        for (int i = 0; i < drawn; i++) {
+        // Draw runs of sprites that share texture, blend mode and key texture
+        // in one draw call.
+        for (int i = 0; i < drawn; ) {
             const FnacSprite& s = sprites[g_quad_sprite[i]];
             uint16_t key = WHITE_SLOT;
             if (s.effect == 2 && s.key_image < g_assetCount && g_tex[s.key_image].ready)
                 key = s.key_image;
+            int j = i + 1;
+            while (j < drawn) {
+                const FnacSprite& sj = sprites[g_quad_sprite[j]];
+                uint16_t keyj = WHITE_SLOT;
+                if (sj.effect == 2 && sj.key_image < g_assetCount && g_tex[sj.key_image].ready)
+                    keyj = sj.key_image;
+                if (g_quad_image[j] != g_quad_image[i] ||
+                    g_quad_mode[j] != g_quad_mode[i] || keyj != key)
+                    break;
+                j++;
+            }
             dkCmdBufBindBlendState(g_cmdbuf, 0, &blends[g_quad_mode[i]]);
             dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 0,
                                 dkMakeTextureHandle(g_quad_image[i], zoom4 ? 1 : 0));
             dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 1,
                                 dkMakeTextureHandle(key, zoom4 ? 1 : 0));
-            dkCmdBufDraw(g_cmdbuf, DkPrimitive_Triangles, 6, 1, g_quad_start[i], 0);
+            dkCmdBufDraw(g_cmdbuf, DkPrimitive_Triangles, (uint32_t)(6 * (j - i)), 1,
+                         (uint32_t)g_quad_start[i], 0);
+            i = j;
         }
         if (grid_start >= 0) {
             // Subtract the scanline grid from the zoomed scene.
@@ -1557,7 +1588,8 @@ int main(int argc, char** argv) {
             dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 0, dkMakeTextureHandle(WHITE_SLOT, 0));
             dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 1, dkMakeTextureHandle(WHITE_SLOT, 0));
         }
-        dkCmdBufDraw(g_cmdbuf, DkPrimitive_Triangles, 6, 1, cursor_start, 0);
+        if (cursor_start >= 0)
+            dkCmdBufDraw(g_cmdbuf, DkPrimitive_Triangles, 6, 1, (uint32_t)cursor_start, 0);
 
         dkQueueSubmitCommands(g_queue, dkCmdBufFinishList(g_cmdbuf));
         dkQueueSignalFence(g_queue, &g_fence, false);

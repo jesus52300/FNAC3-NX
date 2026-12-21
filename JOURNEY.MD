@@ -4,6 +4,47 @@ Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`).
 
+## 2026-12-21 — Transparency key, dialog scroll, prompts, cursor, sprite batching (build 1216m)
+
+Fixes after the 1216l hardware report (dialogs still not shown, cursor in
+game, Deepscape textures and frame rate, missing L Run prompt):
+
+- **Chroma-key transparency.** `image::decode` compared the stored RGB key
+  with swapped red and blue bytes, so sprites with a colour key (magenta or
+  green background, for example Dreamscape Mary 1366, Deepscape cat 2263 and
+  tiles 2483/2302/2277) drew as solid pink/green boxes. The 24-bit and 32-bit
+  paths now compare `r/g/b` to `key_r/key_g/key_b`. Verified: 2263 now has
+  3,324 transparent pixels, 1366 has 251.
+- **Dialogue boxes off-screen.** Frame view expressions `-3/2` (view left X),
+  `-3/4` (view top Y) and `-3/5` (view bottom Y = scroll_y + window height)
+  now return the view scroll. The game sets the dialogue box and Text Blitter
+  Y to `F4 + 16` / `F4 + 24`, so the box was above the screen once the camera
+  scrolled. Headless frame 22: bed dialog `Whoa, hey!` and cat dialog
+  `Hello! It's me!` now draw the box at screen y 16 and glyphs at y 24.
+- **Deepscape frame rate.** Frames 23/26/29/32/35 have 1,451 visible sprites
+  (tile grid). The NRO now culls sprites outside the game window and draws
+  runs of sprites with the same texture, blend mode and key texture in one
+  draw call.
+- **Cursor.** The yellow virtual cursor is drawn on the Menu (frame 4) only;
+  it is hidden in gameplay and the Dreamscape.
+- **L Run prompt.** The prompt atlas now has the L button icon and a `RUN`
+  label (`scripts/gen-prompts.py` also reads 4-bit indexed PNGs). Deepscape
+  frames 23/26/29/32/35 show `stick Move`, `X Interact`, `L Run`, `+ Exit`.
+  `fnac_text_active` checks the view scroll and the 256x192 PixelScaler view,
+  so the `Continue` legend appears only while text is on screen.
+- `work/assets.fnac` is rebuilt with the corrected transparency; pack version
+  stays 15. `work/game.json` and `work/game.fnac` are regenerated with 0
+  warnings.
+- Checks: `cargo build --release -p fnac-decompile`; decompile with 0 warnings;
+  transparency alpha counts for images 2263/1366/2483/2302/2277; headless
+  frame 22 bed and cat dialog positions and text; `python scripts/audit.py`;
+  `bash scripts/build-nro.sh`. The NRO title is `FNAC3 1216m` (897,080 bytes,
+  MD5 `e90fae130d9db77fbf1fb0706afa3b6b`); `game.fnac` is 3,322,699 bytes, MD5
+  `99cc1e60abfb37016dcd8a17307f2528`; `assets.fnac` is 653,537,472 bytes, MD5
+  `e358d9eb9c7fe0e420788e81c3ff0807`. All are copied to
+  `dist/sd/switch/fnac3/`. Not checked on Switch hardware: cursor, L Run
+  prompt, Deepscape look/perf and dialogs.
+
 ## 2026-12-21 — Fine collision, bed dialog, settings label (build 1216l)
 
 Fixes after the 1216k report (bed dialog did not show, prompt row label not

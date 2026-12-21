@@ -1713,10 +1713,13 @@ impl<'a> Runtime<'a> {
             -3 => {
                 let frame = self.game.frames.get(self.frame_index);
                 match item.num {
-                    2 => Ok(0.0),
+                    // View rectangle used by mouse conditions and by UI that
+                    // stays on screen (dialogue boxes): F2 = view left x,
+                    // F4 = view top y, F5 = view bottom y.
+                    2 => Ok(self.scroll_x as f64),
                     3 => Ok(frame.map(|f| f.width as f64).unwrap_or(0.0)),
-                    4 => Ok(0.0),
-                    5 => Ok(frame.map(|f| f.height as f64).unwrap_or(0.0)),
+                    4 => Ok(self.scroll_y as f64),
+                    5 => Ok((self.scroll_y + self.game.meta.window_height) as f64),
                     6 => Ok(frame.map(|f| f.width as f64).unwrap_or(0.0)),
                     7 => Ok(frame.map(|f| f.height as f64).unwrap_or(0.0)),
                     8 => Ok(self.frame_index as f64),

@@ -186,12 +186,30 @@ pub extern "C" fn fnac_frame() -> i32 {
 #[no_mangle]
 pub extern "C" fn fnac_text_active() -> i32 {
     let Some(s) = (unsafe { state() }) else { return 0 };
+    // PixelScaler frames (Dreamscape/Deepscape) show only the top-left
+    // 256x192 part of the game window, magnified 4x.
+    let (vw, vh) = if s.rt.frame_shader() == Some(7) {
+        (256, 192)
+    } else {
+        (
+            s.rt.game.meta.window_width as i32,
+            s.rt.game.meta.window_height as i32,
+        )
+    };
     for inst in &s.rt.instances {
         if !inst.visible || inst.text.trim().is_empty() {
             continue;
         }
         let Some(def) = s.rt.object_def(inst.object_info) else { continue };
-        if def.object_type == 33 && inst.y - inst.offset_y + inst.height > 0 {
+        if def.object_type != 33 {
+            continue;
+        }
+        // The Text Blitter draws its glyphs from its top-left corner. Only
+        // count text that is on screen, so the legend does not say "Continue"
+        // while the dialogue box is still parked off-screen.
+        let sx = inst.x - s.rt.scroll_x;
+        let sy = inst.y - s.rt.scroll_y;
+        if sx + inst.width > 0 && sx < vw && sy + inst.height > 0 && sy < vh {
             return 1;
         }
     }
