@@ -18,7 +18,19 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use crate::model::{Action, Condition, EventGroup, Expr, Param};
-use crate::vm::{OpKey, Runtime};
+use crate::vm::{ObjectInstance, OpKey, Runtime};
+
+/// True when the fine-collision mask has an opaque pixel at (x, y).
+fn mask_opaque(mask: &[u8], w: i32, h: i32, x: i32, y: i32) -> bool {
+    if x < 0 || y < 0 || x >= w || y >= h {
+        return false;
+    }
+    let stride = ((w + 7) / 8) as usize;
+    let idx = y as usize * stride + (x / 8) as usize;
+    mask.get(idx)
+        .map(|b| (b >> (x & 7)) & 1 != 0)
+        .unwrap_or(false)
+}
 
 /// Fusion 2.5 comparison codes (Anaconda `parameters/loaders.py`).
 pub const CMP_EQUAL: i16 = 0;
@@ -2311,7 +2323,56 @@ impl<'a> Runtime<'a> {
         };
         let (al, at) = ((ia.x - ia.offset_x), (ia.y - ia.offset_y));
         let (bl, bt) = ((ib.x - ib.offset_x), (ib.y - ib.offset_y));
-        al < bl + ib.width && bl < al + ia.width && at < bt + ib.height && bt < at + ia.height
+        let (ar, ab) = (al + ia.width, at + ia.height);
+        let (br, bb) = (bl + ib.width, bt + ib.height);
+        if !(al < br && bl < ar && at < bb && bt < ab) {
+            return false;
+        }
+        // Fine detection: when an object has the FineCollisions preference,
+        // transparent pixels do not collide. A side without a mask (for
+        // example a non-Active object) keeps its bounding box.
+        let fine_a = self.fine_mask(ia);
+        let fine_b = self.fine_mask(ib);
+        if fine_a.is_none() && fine_b.is_none() {
+            return true;
+        }
+        let il = al.max(bl);
+        let it = at.max(bt);
+        let ir = ar.min(br);
+        let ibottom = ab.min(bb);
+        for sy in it..ibottom {
+            for sx in il..ir {
+                if let Some((mask, w, h)) = fine_a {
+                    let u = ((sx - al) as i64 * w as i64 / ia.width.max(1) as i64) as i32;
+                    let v = ((sy - at) as i64 * h as i64 / ia.height.max(1) as i64) as i32;
+                    if !mask_opaque(mask, w, h, u, v) {
+                        continue;
+                    }
+                }
+                if let Some((mask, w, h)) = fine_b {
+                    let u = ((sx - bl) as i64 * w as i64 / ib.width.max(1) as i64) as i32;
+                    let v = ((sy - bt) as i64 * h as i64 / ib.height.max(1) as i64) as i32;
+                    if !mask_opaque(mask, w, h, u, v) {
+                        continue;
+                    }
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Opacity mask for an instance when its object uses fine collision.
+    fn fine_mask(&self, inst: &ObjectInstance) -> Option<(&[u8], i32, i32)> {
+        let def = self.object_def(inst.object_info)?;
+        if !def.fine_collisions {
+            return None;
+        }
+        let img = self.game.images.get(inst.image as usize)?;
+        if img.mask.is_empty() || img.width <= 0 || img.height <= 0 {
+            return None;
+        }
+        Some((img.mask.as_slice(), img.width as i32, img.height as i32))
     }
 
     /// True when instance `h` overlaps a backdrop with collision enabled.

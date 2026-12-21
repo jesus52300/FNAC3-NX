@@ -107,6 +107,12 @@ Object parameters (parameter code 1) carry a flag in bit 15 for some tests
 `IsCollision/IsOverlapping 2/-4`/`2/-14` and the draw-order actions resolve
 the right object.
 
+Collision `2/-14` / `2/-4` uses fine detection when an object's common
+preferences bit 10 (`FineCollisions`) is set. The decompiler packs a bit
+opacity mask (`ImageRef.mask`) for images on either side of Active/Active
+collision conditions; `overlaps` checks opaque pixels, and a side without a
+mask keeps its bounding box.
+
 Object type 7 (counter) draws its digits from the counter block: display type
 1 (numbers), digits `0..9`, `-`, `+`, `.`, `e`, and the zero-pad flag. Object
 type 33 (Text Blitter) draws its glyphs from the object's own glyph sheet,

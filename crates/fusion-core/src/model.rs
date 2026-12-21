@@ -96,6 +96,8 @@ pub struct ObjectDef {
     pub flags: i16,
     /// Object common "new flags" word. Bit 3 (`0x0008`) is VisibleAtStart.
     pub oc_flags2: u16,
+    /// Object common preferences bit 10: use fine (pixel-accurate) collisions.
+    pub fine_collisions: bool,
     /// Object common "DoNotCreateAtStart" flag. Fusion stores this as the
     /// extra word after the object flags: the Russian-language value 6 in
     /// CTFAK/Anaconda is the encoded true state.
@@ -384,6 +386,11 @@ pub struct ImageRef {
     pub action_y: i16,
     /// File name in the asset folder, e.g. `images/0001.png`.
     pub file: String,
+    /// Pixel opacity mask for fine collision: one bit per pixel, row-major,
+    /// `(width + 7) / 8` bytes per row, 1 = opaque. Empty when the image is
+    /// not used in a pixel-accurate collision.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub mask: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Default)]

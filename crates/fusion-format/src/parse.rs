@@ -772,7 +772,9 @@ impl GameBuilder {
         let strings_off = r.u16()? as usize;
         let new_flags = r.u16()?;
         def.oc_flags2 = new_flags;
-        let _preferences = r.u16()?;
+        let preferences = r.u16()?;
+        // Preferences bit 10: "Use fine detection" (pixel-accurate collisions).
+        def.fine_collisions = preferences & 0x0400 != 0;
         let id = r.ascii(4)?;
         def.identifier.copy_from_slice(id);
         let _bg = r.color()?;
@@ -1642,6 +1644,7 @@ impl GameBuilder {
         let mut r = Reader::new(data);
         let count = r.i32()?.max(0) as usize;
         let needed = self.preview_needed();
+        let mask_handles = self.collision_mask_handles();
         let limit = self.opts.max_images.unwrap_or(count).min(count);
         let assets = self.opts.assets_dir.clone();
         // PixelScrambleRev subtracts two images pixel by pixel. Lossy BC1/BC3
@@ -1720,6 +1723,12 @@ impl GameBuilder {
             let transparent = ir.color()?;
 
             let preview_wanted = needed.contains(&i);
+            let stored_handle = if self.build >= 284 && handle > 0 {
+                handle as u32 - 1
+            } else {
+                handle as u32
+            };
+            let want_mask = mask_handles.contains(&stored_handle);
             let mut body = if iflags & 0x08 != 0 {
                 let decomp = ir.i32().unwrap_or(size as i32);
                 let rest = ir.at()[ir.pos()..].to_vec();
@@ -1741,7 +1750,8 @@ impl GameBuilder {
             let mut wrote = false;
             let need_pixels = (self.opts.want_images && i < limit)
                 || self.opts.want_assets
-                || needed.contains(&i);
+                || needed.contains(&i)
+                || want_mask;
             let decoded = if need_pixels {
                 match image::decode(width as u16, height as u16, gmode, iflags, transparent, &body) {
                     Ok(raw) => Some(raw),
@@ -1766,11 +1776,6 @@ impl GameBuilder {
                         }
                     }
                 }
-                let stored_handle = if self.build >= 284 && handle > 0 {
-                    handle as u32 - 1
-                } else {
-                    handle as u32
-                };
                 if let Some(writer) = &mut self.asset_writer {
                     let result = if lossless.contains(&stored_handle) {
                         writer.push_lossless(raw.width as u16, raw.height as u16, &raw.rgba)
@@ -1799,8 +1804,16 @@ impl GameBuilder {
                     self.preview_images.push((i, raw));
                 }
             }
+            let mask = if want_mask {
+                match &decoded {
+                    Some(raw) => collision_mask(raw.width, raw.height, &raw.rgba),
+                    None => Vec::new(),
+                }
+            } else {
+                Vec::new()
+            };
             self.game.images.push(ImageRef {
-                handle: if self.build >= 284 && handle > 0 { handle as u32 - 1 } else { handle as u32 },
+                handle: stored_handle,
                 width,
                 height,
                 hot_x,
@@ -1808,6 +1821,7 @@ impl GameBuilder {
                 action_x,
                 action_y,
                 file: if wrote { file } else { String::new() },
+                mask,
             });
         }
         self.report.images = self.game.images.len();
@@ -1911,6 +1925,65 @@ impl GameBuilder {
             Err(e) => self.warn(format!("sounds.fnac: {}", e)),
         }
         Ok(())
+    }
+
+    /// Image handles whose pixels are needed for fine collision. Only Active
+    /// objects with the fine-collision preference, on either side of an
+    /// Active/Active collision condition, need a mask.
+    fn collision_mask_handles(&self) -> Vec<u32> {
+        let mut infos: Vec<u16> = Vec::new();
+        for frame in &self.game.frames {
+            for ev in &frame.events {
+                for c in &ev.conditions {
+                    if c.object_type != 2 || (c.num != -14 && c.num != -4) {
+                        continue;
+                    }
+                    if !infos.contains(&c.object_info) {
+                        infos.push(c.object_info);
+                    }
+                    for p in &c.params {
+                        if p.code == 1 {
+                            if let Some(v) = p.ints.get(1) {
+                                let info = *v as u16;
+                                if !infos.contains(&info) {
+                                    infos.push(info);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let objects = &self.game.objects;
+        let mut handles: Vec<u32> = Vec::new();
+        let mut push_object = |o: &ObjectDef| {
+            if o.object_type != 2 || !o.fine_collisions {
+                return;
+            }
+            for a in &o.animations {
+                for d in &a.directions {
+                    for f in &d.frames {
+                        let h = *f as u32;
+                        if !handles.contains(&h) {
+                            handles.push(h);
+                        }
+                    }
+                }
+            }
+        };
+        for info in infos {
+            if info & 0x8000 != 0 {
+                let q = info & 0x7fff;
+                for o in objects {
+                    if o.qualifiers.contains(&q) {
+                        push_object(o);
+                    }
+                }
+            } else if let Some(o) = objects.iter().find(|o| o.handle == info) {
+                push_object(o);
+            }
+        }
+        handles
     }
 
     /// Image bank indices that the preview frame needs.
@@ -2071,6 +2144,25 @@ impl GameBuilder {
             }
         }
     }
+}
+
+/// Bit-packed opacity mask for fine collision, one bit per pixel.
+fn collision_mask(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+    let w = width as usize;
+    let h = height as usize;
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 {
+        return Vec::new();
+    }
+    let stride = (w + 7) / 8;
+    let mut mask = vec![0u8; stride * h];
+    for y in 0..h {
+        for x in 0..w {
+            if rgba[(y * w + x) * 4 + 3] != 0 {
+                mask[y * stride + x / 8] |= 1u8 << (x % 8);
+            }
+        }
+    }
+    mask
 }
 
 fn inflate(data: &[u8]) -> Result<Vec<u8>> {

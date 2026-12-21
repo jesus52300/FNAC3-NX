@@ -4,6 +4,35 @@ Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`).
 
+## 2026-12-21 — Fine collision, bed dialog, settings label (build 1216l)
+
+Fixes after the 1216k report (bed dialog did not show, prompt row label not
+visible):
+
+- **Fine collision.** Object common preferences bit 10 is `FineCollisions`; all
+  551 Active objects have it set. The decompiler now builds a bit-packed
+  opacity mask for images used on either side of Active/Active collision
+  conditions (`2/-14`, `2/-4`): 338 images, 30,817 bytes in `ImageRef.mask`.
+  `overlaps` tests opaque pixels only when a side has a mask, so transparent
+  rows in the bed top sprite no longer block the player.
+- **Bed dialog.** Headless frame 22 D x72 then S x60 stops Mary at (136, 337)
+  and space opens the bed dialog (`Whoa, h` while typing). The cat dialog
+  still opens (`Hello! It's me!`). Facing images stay 819/818/813/820 for
+  left/right/up/down.
+- **Settings prompt row.** The `PROMPTS:` label was drawn at `168 - scroll_x`,
+  which is off-screen once the panel has scrolled to 1023. It is now at world
+  x 1184 (screen x 161) like the game's own labels. The ON/OFF button is 191
+  px wide, the same as Settings Button 1/2.
+- Pack version is 15. `work/game.json` and `work/game.fnac` are regenerated
+  from the EXE with 0 warnings.
+- Checks: `cargo build --release -p fnac-decompile`; decompile with 0 warnings;
+  headless frame 22 facing, cat and bed sequences; `python scripts/audit.py`;
+  `bash scripts/build-nro.sh`. The NRO title is `FNAC3 1216l` (897,080 bytes,
+  MD5 `1ed3d3cb2adcfb90532ef6016c713f24`); `game.fnac` is 3,322,699 bytes, MD5
+  `589a90ef8ca7f44e86f43ed058d3129b`. Both are copied to
+  `dist/sd/switch/fnac3/`. Not checked on Switch hardware: prompt row, fine
+  collision and dialogs.
+
 ## 2026-12-21 — Facing sprites, qualifier collisions, prompt row (build 1216k)
 
 Fixes after the 1216j hardware report:

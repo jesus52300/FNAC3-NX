@@ -40,7 +40,21 @@ and risk. A high impact with a low effort goes first.
 - **Hardware sixth.** A readable Menu is the first useful hardware test. The
   old preview NRO already proved the toolchain and image path.
 
-## Latest fixes (2026-12-21, build 1216k)
+## Latest fixes (2026-12-21, build 1216l)
+
+- **Fine collision.** Preference bit 10 (`FineCollisions`) is read from the
+  object common block. The decompiler builds bit-packed opacity masks for the
+  338 images used in Active/Active collision conditions (30,817 bytes, pack
+  version 15). `2/-14`/`2/-4` now collide on opaque pixels; a side without a
+  mask keeps its box. Headless frame 22 D x72 + S x60 stops Mary at (136, 337).
+- **Bed dialog.** With the bed top sprite's transparent rows ignored, the
+  Bottom detector overlaps Bed Trigger and space shows the bed dialog
+  (`Whoa, h` typing). Cat dialog (`Hello! It's me!`) still works.
+- **Prompt row label.** Label moved from off-screen `168 - scroll_x` to world
+  x 1184 (screen 161 at scroll 1023). ON/OFF button width matches the other
+  settings buttons (191 px).
+
+## Fixes in build 1216k
 
 - **Qualifier collision and picking.** Object headers now keep their eight
   qualifier ids. `0x8000 | q` object parameters resolve to all objects with

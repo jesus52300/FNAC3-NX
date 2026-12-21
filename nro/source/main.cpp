@@ -54,8 +54,10 @@
 // Prompt toggle row, in frame 4 coordinates below Settings Button 2.
 #define TOGGLE_X 1728.0f
 #define TOGGLE_Y 528.0f
-#define TOGGLE_W 220.0f
+#define TOGGLE_W 191.0f
 #define TOGGLE_H 40.0f
+// Left label column of the Settings screen (world x = screen 161 + scroll 1023).
+#define TOGGLE_LABEL_X 1184.0f
 #define MAX_PENDING 512
 
 #define ASSET_MAGIC "FNACAT01"
@@ -1426,7 +1428,7 @@ int main(int argc, char** argv) {
             // Label in the left column, ON/OFF button in the button column,
             // matching the game's own settings rows.
             emit_text(verts, &vn, PROMPT_VERTICES, "PROMPTS:",
-                      168.0f - (float)scroll_x, toggle_y + 13.0f, 2.0f,
+                      TOGGLE_LABEL_X - (float)scroll_x, toggle_y + 13.0f, 2.0f,
                       255, 60, 120, 255);
             emit_quad(verts + vn, toggle_x, toggle_y, toggle_x + TOGGLE_W,
                       toggle_y + TOGGLE_H, 0.0f, 0.0f, 1.0f, 1.0f, 255, 255, 255, 160);
@@ -1436,7 +1438,7 @@ int main(int argc, char** argv) {
                       0.0f, 0.0f, 1.0f, 1.0f, 40, 40, 40, 235);
             vn += 6;
             const char* label = g_showPrompts ? "ON" : "OFF";
-            float tx = toggle_x + (g_showPrompts ? 108.0f : 92.0f);
+            float tx = toggle_x + (g_showPrompts ? 85.0f : 79.0f);
             emit_text(verts, &vn, PROMPT_VERTICES, label, tx, toggle_y + 13.0f, 2.0f,
                       255, 210, 220, 255);
         }
