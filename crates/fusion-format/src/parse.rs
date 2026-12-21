@@ -760,7 +760,13 @@ impl GameBuilder {
         // the encoded "DoNotCreateAtStart" flag.
         let create_flags = r.i16()?;
         def.do_not_create_at_start = create_flags == 6;
-        r.skip(16)?; // qualifiers
+        // Eight qualifier slots; 0xFFFF is an empty slot.
+        for _ in 0..8 {
+            let q = r.u16()?;
+            if q != 0xFFFF {
+                def.qualifiers.push(q);
+            }
+        }
         let _system_off = r.i16()?;
         let values_off = r.u16()? as usize;
         let strings_off = r.u16()? as usize;

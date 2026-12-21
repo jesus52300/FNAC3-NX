@@ -122,6 +122,9 @@ pub struct ObjectDef {
     pub counter: Option<CounterDef>,
     pub text_blitter: Option<TextBlitterDef>,
     pub backdrop: Option<BackdropDef>,
+    /// Fusion qualifier ids from the object common header (0xFFFF entries
+    /// are empty slots). Events refer to a qualifier with bit 15 set.
+    pub qualifiers: Vec<u16>,
     /// Raw ObjectCommon payload. Kept so later passes can read fields this
     /// version does not model yet, without needing the EXE again.
     pub raw_common: Vec<u8>,

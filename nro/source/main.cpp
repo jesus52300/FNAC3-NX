@@ -618,22 +618,28 @@ static bool upload_texture(uint32_t index) {
     return true;
 }
 
-// A 4x4 white RGBA texture for solid rectangles (background, cursor).
+// An 8x8 white RGBA8 texture for solid rectangles (background, cursor, text).
+// It uses the same pitch-linear layout as the prompt atlas, which is known
+// to sample correctly on the Switch GPU.
 static void create_white_texture(void) {
-    uint8_t pixels[4 * 4 * 4];
+    uint32_t width = 8, height = 8;
+    uint32_t pitch = width * 4;
+    uint32_t bytes = pitch * height;
+    uint8_t pixels[8 * 8 * 4];
     memset(pixels, 255, sizeof(pixels));
-
     DkMemBlockMaker sm;
-    dkMemBlockMakerDefaults(&sm, g_device, mem_size(sizeof(pixels)));
+    dkMemBlockMakerDefaults(&sm, g_device, mem_size(bytes));
     sm.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
     DkMemBlock src = dkMemBlockCreate(&sm);
-    memcpy(dkMemBlockGetCpuAddr(src), pixels, sizeof(pixels));
+    memcpy(dkMemBlockGetCpuAddr(src), pixels, bytes);
 
     DkImageLayoutMaker lm;
     dkImageLayoutMakerDefaults(&lm, g_device);
-    lm.format = DkImageFormat_RGBA_BC1;
-    lm.dimensions[0] = 4;
-    lm.dimensions[1] = 4;
+    lm.format = DkImageFormat_RGBA8_Unorm;
+    lm.flags = DkImageFlags_PitchLinear;
+    lm.pitchStride = pitch;
+    lm.dimensions[0] = width;
+    lm.dimensions[1] = height;
     DkImageLayout layout;
     dkImageLayoutInitialize(&layout, &lm);
     uint32_t size = dkImageLayoutGetSize(&layout);
@@ -646,8 +652,8 @@ static void create_white_texture(void) {
     Texture& t = g_tex[WHITE_SLOT];
     t.mem = dkMemBlockCreate(&mm);
     dkImageInitialize(&t.image, &layout, t.mem, 0);
-    t.width = 4;
-    t.height = 4;
+    t.width = width;
+    t.height = height;
     t.ready = true;
 
     DkImageView view;
@@ -660,7 +666,7 @@ static void create_white_texture(void) {
            &desc, sizeof(desc));
 
     DkCopyBuf buf = {dkMemBlockGetGpuAddr(src), 0, 0};
-    DkImageRect rect = {0, 0, 0, 4, 4, 1};
+    DkImageRect rect = {0, 0, 0, width, height, 1};
     dkCmdBufCopyBufferToImage(g_cmdbuf, &buf, &view, &rect, 0);
     queue_scratch(src);
 
@@ -1417,17 +1423,22 @@ int main(int argc, char** argv) {
             vn += 6;
         }
         if (settings_visible) {
+            // Label in the left column, ON/OFF button in the button column,
+            // matching the game's own settings rows.
+            emit_text(verts, &vn, PROMPT_VERTICES, "PROMPTS:",
+                      168.0f - (float)scroll_x, toggle_y + 13.0f, 2.0f,
+                      255, 60, 120, 255);
             emit_quad(verts + vn, toggle_x, toggle_y, toggle_x + TOGGLE_W,
-                      toggle_y + TOGGLE_H, 0.0f, 0.0f, 1.0f, 1.0f, 255, 255, 255, 110);
+                      toggle_y + TOGGLE_H, 0.0f, 0.0f, 1.0f, 1.0f, 255, 255, 255, 160);
             vn += 6;
             emit_quad(verts + vn, toggle_x + 2.0f, toggle_y + 2.0f,
                       toggle_x + TOGGLE_W - 2.0f, toggle_y + TOGGLE_H - 2.0f,
-                      0.0f, 0.0f, 1.0f, 1.0f, 12, 12, 12, 225);
+                      0.0f, 0.0f, 1.0f, 1.0f, 40, 40, 40, 235);
             vn += 6;
-            const char* label = g_showPrompts ? "PROMPTS: ON" : "PROMPTS: OFF";
-            float tx = toggle_x + (g_showPrompts ? 40.0f : 10.0f);
+            const char* label = g_showPrompts ? "ON" : "OFF";
+            float tx = toggle_x + (g_showPrompts ? 108.0f : 92.0f);
             emit_text(verts, &vn, PROMPT_VERTICES, label, tx, toggle_y + 13.0f, 2.0f,
-                      240, 240, 240, 255);
+                      255, 210, 220, 255);
         }
         int white_count = vn - white_start;
         int prompt_start = vn;

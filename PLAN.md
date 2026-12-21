@@ -40,7 +40,30 @@ and risk. A high impact with a low effort goes first.
 - **Hardware sixth.** A readable Menu is the first useful hardware test. The
   old preview NRO already proved the toolchain and image path.
 
-## Latest fixes (2026-12-21, build 1216j)
+## Latest fixes (2026-12-21, build 1216k)
+
+- **Qualifier collision and picking.** Object headers now keep their eight
+  qualifier ids. `0x8000 | q` object parameters resolve to all objects with
+  qualifier `q`. Collisions against qualifier 80 (bed, cat trigger, bed top)
+  now stop the player. Headless frame 22: D x72 then S x60 stops Mary at
+  (136, 332) before the bed.
+- **Negated object conditions.** A negated condition now picks the instances
+  where the condition is false instead of leaving an empty scope. This was
+  why "not colliding with qualifier 80" never blocked movement.
+- **Facing and walk animation.** `2/18`/`2/23` convert a constant direction
+  mask (1 right, 256 up, 65536 left, 16777216 down) to a direction index.
+  `2/17` no longer resets the frame when the animation number is the same.
+  Headless frame 22: A/D/W/S move and change the Mary sprite (left 819,
+  right 818, up 813, down 820). Cat trigger + space shows the `Hello!` dialog.
+- **Prompt row in settings.** Changed the row to a left label `PROMPTS:` and
+  an ON/OFF button, and the white solid-colour texture now uses the same
+  RGBA8 pitch-linear layout as the working prompt atlas. Not yet seen on
+  hardware.
+- Known open item: the bed dialog. The stop position is 4 px above the bed
+  trigger because the bed's top sprite has transparent rows and the original
+  uses pixel-accurate collision for it. Fine collision is not implemented yet.
+
+## Fixes in build 1216j
 
 - **Menu A starts New Game.** The virtual cursor now starts on the New Game
   button center (186, 504) when frame 4 opens, so A clicks it without touch.

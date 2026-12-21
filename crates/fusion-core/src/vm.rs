@@ -1172,6 +1172,21 @@ impl<'a> Runtime<'a> {
     }
 
     pub fn instances_of(&self, object_info: u16) -> Vec<u16> {
+        if object_info & 0x8000 != 0 {
+            // Bit 15 marks a qualifier reference: match every object that
+            // has that qualifier id in one of its eight qualifier slots.
+            let qualifier = object_info & 0x7fff;
+            return self
+                .instances
+                .iter()
+                .filter(|i| {
+                    self.object_def(i.object_info)
+                        .map(|d| d.qualifiers.contains(&qualifier))
+                        .unwrap_or(false)
+                })
+                .map(|i| i.handle)
+                .collect();
+        }
         self.instances
             .iter()
             .filter(|i| i.object_info == object_info)

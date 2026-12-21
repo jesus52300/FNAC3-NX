@@ -4,6 +4,33 @@ Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`).
 
+## 2026-12-21 — Facing sprites, qualifier collisions, prompt row (build 1216k)
+
+Fixes after the 1216j hardware report:
+
+- **Direction masks.** `2/18`/`2/23` constants are 32-direction bit masks
+  (1 right, 256 up, 65536 left, 16777216 down). They are converted with the
+  lowest set bit; expression parameters stay direction indices.
+- **Walk cycle.** `2/17` keeps the frame when the animation number is the same,
+  so the per-tick animation 1 call no longer freezes the walk on frame 0.
+- **Qualifiers.** The eight object header qualifier slots are parsed. Object
+  parameter `0x8000 | q` resolves through them. Negated object conditions now
+  pick non-matching instances instead of emptying the scope. Frame 22 D x72
+  then S x60 stops Mary at (136, 332) instead of walking through the bed.
+- **Cat dialog.** Frame 22 W x10, D x70 and space opens the cat dialog
+  (`Hello!`).
+- **Prompt row.** The settings row is now a `PROMPTS:` label and an ON/OFF
+  button. The white texture uses RGBA8 pitch-linear, like the prompt atlas.
+- Checks: `cargo build --release -p fnac-decompile`; decompile with 0 warnings;
+  headless frame 22 direction/movement/collision/cat dialog; `python
+  scripts/audit.py`; `bash scripts/build-nro.sh`. The NRO title is `FNAC3
+  1216k` (897,080 bytes, MD5 `43e80e1c4f730bec9aa663ca50308921`); `game.fnac`
+  is 3,287,717 bytes, MD5 `32e72480c836ce53f73eabb29242a62e`. Both are copied
+  to `dist/sd/switch/fnac3/`. Not checked on Switch hardware: settings prompt
+  row, facing sprites, collision and dialogs.
+- Open: the bed dialog. The bed top sprite has transparent rows; the original
+  uses fine (pixel) collision for it. Not implemented yet.
+
 ## 2026-12-21 — Menu A, Dreamscape look and movement, prompt toggle
 
 Fixes after the 1216i hardware report (A did not start New Game, Dreamscape

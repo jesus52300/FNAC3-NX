@@ -293,6 +293,7 @@ impl<'a> Runtime<'a> {
     fn eval_condition(&mut self, cond: &Condition, scope: &mut Scope) -> Result<bool, OpKey> {
         let key = OpKey { object_type: cond.object_type, num: cond.num };
         let negate = cond.other_flags & 0x01 != 0;
+        let before = if negate { Some(scope.clone()) } else { None };
         let result = match (cond.object_type, cond.num) {
             (-3, -1) => self.start_pass,
             // "NotAlways" is a marker condition, not a negation. Anaconda
@@ -682,16 +683,39 @@ impl<'a> Runtime<'a> {
                 return Err(missing(key));
             }
         };
-        Ok(if negate
+        if negate
             && !matches!(
                 (cond.object_type, cond.num),
                 (2, -42) | (2, -27) | (33, -42) | (2, -3)
             )
         {
-            !result
-        } else {
-            result
-        })
+            if let Some(before) = before {
+                // A negated object condition picks the instances where the
+                // condition is false.  Restoring the map on negation made
+                // "not overlapping" a true no-op with an empty selection,
+                // which let the player walk through qualifier collisions.
+                if scope.map != before.map {
+                    let subject = cond.object_info;
+                    let all = before
+                        .map
+                        .get(&subject)
+                        .cloned()
+                        .unwrap_or_else(|| self.instances_of(subject));
+                    let matched = scope.map.get(&subject).cloned().unwrap_or_default();
+                    let rest: Vec<u16> = all
+                        .into_iter()
+                        .filter(|h| !matched.contains(h))
+                        .collect();
+                    let any = !rest.is_empty();
+                    *scope = before;
+                    scope.map.insert(subject, rest);
+                    return Ok(any);
+                }
+                *scope = before;
+            }
+            return Ok(!result);
+        }
+        Ok(result)
     }
 
     /// "Run this event once": Fusion latches each event separately for one
@@ -961,12 +985,6 @@ impl<'a> Runtime<'a> {
                     }
                 }
             }
-            (2, 18) => {
-                let dir = self.eval_param_number(&action.params, 0, scope).unwrap_or(0.0) as u16;
-                for h in targets {
-                    self.set_direction(h, dir);
-                }
-            }
             // RestoreAnimation / RestoreDirection / RestoreSpeed.
             (2, 20) | (2, 21) | (2, 22) => {
                 for h in targets {
@@ -1030,8 +1048,29 @@ impl<'a> Runtime<'a> {
                     self.set_animation(h, anim);
                 }
             }
-            (2, 23) => {
-                let dir = self.eval_param_number(&action.params, 0, scope).unwrap_or(0.0) as u16;
+            // Set direction. A constant parameter from Fusion's direction
+            // picker is a 32-bit mask (one bit per direction, so up is 256 =
+            // 1<<8); an expression parameter is already a direction index
+            // 0..31. Pick the lowest set bit for a multi-direction mask.
+            (2, 18) | (2, 23) => {
+                let Ok(value) = self.eval_param_number(&action.params, 0, scope) else {
+                    return;
+                };
+                let from_expr = action
+                    .params
+                    .first()
+                    .map(|p| p.expr.is_some())
+                    .unwrap_or(false);
+                let dir = if from_expr {
+                    (value as i64).rem_euclid(32) as u16
+                } else {
+                    let mask = value as i64 as u32;
+                    if mask == 0 {
+                        0
+                    } else {
+                        mask.trailing_zeros() as u16
+                    }
+                };
                 for h in targets {
                     self.set_direction(h, dir);
                 }
@@ -2130,7 +2169,7 @@ impl<'a> Runtime<'a> {
         params
             .get(index)
             .and_then(|p| p.ints.get(1))
-            .map(|v| (*v as u16) & 0x7fff)
+            .map(|v| *v as u16)
     }
 
     fn global_number(&self, index: i32) -> f64 {
@@ -2225,12 +2264,19 @@ impl<'a> Runtime<'a> {
             })
             .map(|d| d.repeat);
         if let Some(i) = self.instance_mut(handle) {
-            i.animation = animation;
-            i.frame = 0;
-            i.force_frame = false;
-            i.anim_stopped = false;
-            i.anim_done = false;
-            i.loops_left = repeat.unwrap_or(0);
+            // Fusion keeps the current frame when the animation number does
+            // not change. Walking sets animation 1 on every held tick, so a
+            // reset here would freeze the walk cycle on frame 0.
+            let same = i.animation == animation && !i.anim_done;
+            if !same {
+                i.animation = animation;
+                i.frame = 0;
+                i.force_frame = false;
+                i.anim_stopped = false;
+                i.anim_done = false;
+                i.anim_finished = false;
+                i.loops_left = repeat.unwrap_or(0);
+            }
         }
         self.sync_image(handle);
     }
