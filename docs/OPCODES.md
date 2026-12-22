@@ -63,7 +63,7 @@ Actions:
 | `2/64`, `7/64` | set effect parameter |
 | `2/31`, `2/32`, `2/33` | set / add / subtract alterable value |
 | `2/35`, `2/36` | set flag on / off |
-| `2/49` | set alterable string |
+| `2/49` | set alterable string (the text parameter is evaluated, so joined strings and `NewLine$` become the full multi-line text) |
 | `2/61` | move to layer |
 | `7/80`, `7/81`, `7/82` | set / add / subtract counter |
 | `-2/1` | Sound: stop every sample |

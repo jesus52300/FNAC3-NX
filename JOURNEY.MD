@@ -4,6 +4,53 @@ Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`).
 
+## 2026-12-22 — Dialogue lines, Yes/No input, B button, Deepscape speed (build 1216n)
+
+Fixes after the 1216m hardware report (dialogue boxes showed only the first
+line, Yes/No on the tape question could not be chosen, B went back to the
+homebrew menu, Deepscape movement was slow):
+
+- **Dialogue text cut to one line.** Action `2/49` (set alterable string) read
+  the first literal of its text parameter with `param_text`. The game builds
+  dialogue lines as `text + (0,2 '+') + (-1,47 NewLine$) + ...`, so only the
+  first piece was stored. The action now uses `param_text_eval`, the same
+  evaluator as the other text actions, so `NewLine$` and joined pieces give
+  the full multi-line text (for example `Do you remember how to\r\nuse the\ntape player?`).
+- **Yes/No choices.** Frame 22 (and the other Dreamscape frames) confirms
+  dialogue and choices with `VK_SPACE` (32) and changes the choice with
+  `VK_A`/`VK_D` (65/68); it has no Enter or mouse condition there. Button A
+  sent only Enter and the mouse click, so the question box stayed stuck. A now
+  also sends `VK_SPACE`. The left stick / D-pad still send A/D for the
+  choice and WASD for walking; X keeps sending Space.
+- **B button.** B was mapped to `VK_ESCAPE`. The frames run `IF key 27 pressed
+  THEN End application`, which ended the NRO back to the homebrew menu. B no
+  longer sends any key; `+` still exits the NRO.
+- **Deepscape speed.** `Runtime::object_def` scanned all 859 object
+  definitions on every call. It is called for every instance in
+  `advance_animations` and `collect_sprites` (also inside the old
+  `sort_by_key` comparator), so each tick did millions of comparisons.
+  Now: a handle-indexed `def_by_handle` table (O(1) lookup), `sync_image` only
+  for instances whose animation frame actually changed, and sprite sort keys
+  built once per visible sprite before `sort_unstable`. Headless frame 23,
+  600 ticks: 24.2 s before the change, 6.7 s after, on the PC build (both
+  include the same startup and IR write).
+- **Rock in Deepscape (still open).** The rock (object 318, image bank 2217,
+  32x32 BC3) has correct position (112,64), size 32x32, alpha 255 and mode 0
+  in the headless sprite dump, and a software render with the grid subtract
+  matches the game's data. The console photo shows the rock squeezed to about
+  half width. The cause was not found from the data; it needs a hardware
+  check of how the console samples this 32x32 BC3 texture.
+- Checks: `cargo build --release -p fnac-decompile`; headless frame 23 600
+  ticks with 0 unimplemented conditions/actions/expressions; headless frame
+  22 1500 ticks with 0 unimplemented; timing comparison; `python
+  scripts/audit.py`; `bash scripts/build-nro.sh`. The NRO title is
+  `FNAC3 1216n` (868,408 bytes, MD5 `4abd4ecc1792365f156fe007697e2efa`);
+  `game.fnac` is 3,322,699 bytes, MD5 `99cc1e60abfb37016dcd8a17307f2528`;
+  `assets.fnac` is unchanged (653,537,472 bytes, MD5
+  `e358d9eb9c7fe0e420788e81c3ff0807`). All are copied to
+  `dist/sd/switch/fnac3/`. Not checked on Switch hardware: dialogue text,
+  Yes/No input, B button, Deepscape speed and the rock.
+
 ## 2026-12-21 — Transparency key, dialog scroll, prompts, cursor, sprite batching (build 1216m)
 
 Fixes after the 1216l hardware report (dialogs still not shown, cursor in

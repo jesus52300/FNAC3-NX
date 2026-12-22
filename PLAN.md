@@ -40,7 +40,30 @@ and risk. A high impact with a low effort goes first.
 - **Hardware sixth.** A readable Menu is the first useful hardware test. The
   old preview NRO already proved the toolchain and image path.
 
-## Latest fixes (2026-12-21, build 1216m)
+## Latest fixes (2026-12-22, build 1216n)
+
+- **Dialogue text cut to one line.** Action `2/49` (set alterable string) used
+  the first literal of the text parameter only. It now evaluates the whole
+  expression, so `text + NewLine$ + text` strings show all lines. This is the
+  cause of the dialogue boxes that showed one line and a `▼`.
+- **Yes/No choices could not be picked.** The game waits for `Space` (32) to
+  confirm and `A`/`D` (left/right) to change the choice, never Enter or the
+  mouse. Button A now sends `Space` as well as Enter and the click; the left
+  stick / D-pad still send A/D. The tape question can be answered.
+- **B quit to the homebrew menu.** B sent `Escape`, and the frames use `Escape`
+  for "End application". B no longer sends any key. Use `+` to exit.
+- **Deepscape speed.** `object_def` did a linear scan over 859 definitions for
+  every instance every tick and inside the sprite sort comparator. It is now
+  an O(1) table lookup. Only instances whose animation frame changed refresh
+  their image, and sprite sort keys are computed once before an unstable sort.
+  Headless frame 23, 600 ticks: 24.2 s before, 6.7 s after on the PC build
+  (both include the same startup work).
+- **Rock texture in Deepscape.** Still open. The rock (object 318, image bank
+  2217, 32x32) has the right position, size and texture in the VM dump and in
+  a software render, but the console photo shows it squeezed to half width.
+  Needs a hardware check.
+
+## Fixes in build 1216m
 
 - **Chroma-key transparency.** `image::decode` compared the stored RGB key
   with swapped red and blue bytes, so sprites with a colour key (magenta or

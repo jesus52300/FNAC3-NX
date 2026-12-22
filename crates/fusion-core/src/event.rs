@@ -1031,7 +1031,7 @@ impl<'a> Runtime<'a> {
             }
             (2, 49) => {
                 let index = self.param_index(&action.params, 0).unwrap_or(0);
-                let text = self.param_text(&action.params, 1).unwrap_or_default();
+                let text = self.param_text_eval(&action.params, 1, scope).unwrap_or_default();
                 for h in targets {
                     self.set_string(h, index, text.clone());
                 }

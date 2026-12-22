@@ -126,8 +126,8 @@ the same build for `fnac3recomp.nro`, `game.fnac` and `assets.fnac`.
 | Switch | Game |
 | --- | --- |
 | Left stick, D-pad, touch screen | virtual mouse (stick/d-pad also send WASD for Dreamscape walking) |
-| A | left click / Enter |
-| B | Escape |
+| A | left click / Enter / Space (confirm dialogue and Yes/No choices) |
+| B | unused (does not quit the NRO) |
 | X | Space / continue dialogue / interact |
 | Y | Z |
 | L (hold) | Shift / run in Deepscape |

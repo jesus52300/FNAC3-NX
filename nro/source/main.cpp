@@ -11,9 +11,9 @@
 //
 // Controls:
 //   Left stick / D-pad / touch : move the virtual mouse
-//   A                          : left click, Enter
-//   B                          : Escape
-//   X                          : Space
+//   A                          : left click, Enter, Space (confirm)
+//   B                          : unused (does not quit)
+//   X                          : Space (confirm / interact)
 //   Y                          : Z
 //   -                          : open the on-screen keyboard (type letters)
 //   R (hold)                   : Backspace
@@ -1258,8 +1258,14 @@ int main(int argc, char** argv) {
             fnac_set_key(g_activeKey, 1);
         }
         fnac_set_key(VK_ENTER, click ? 1 : 0);
-        fnac_set_key(VK_ESCAPE, (down & HidNpadButton_B) ? 1 : 0);
-        fnac_set_key(VK_SPACE, (down & HidNpadButton_X) ? 1 : 0);
+        // B does not send Escape: the game's frames treat Escape as "end
+        // application", which closed the NRO to the homebrew menu.
+        fnac_set_key(VK_ESCAPE, 0);
+        // The game confirms dialogue and Yes/No choices with Space, and also
+        // accepts X in the prompts. A must confirm too, so it sends Space
+        // along with its mouse click and Enter.
+        fnac_set_key(VK_SPACE,
+                     (down & (HidNpadButton_X | HidNpadButton_A)) ? 1 : 0);
         fnac_set_key(VK_Z, (down & HidNpadButton_Y) ? 1 : 0);
         fnac_set_key(VK_LEFT, (held & HidNpadButton_Left) ? 1 : 0);
         fnac_set_key(VK_RIGHT, (held & HidNpadButton_Right) ? 1 : 0);

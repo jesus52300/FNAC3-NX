@@ -248,6 +248,10 @@ pub struct Runtime<'a> {
     /// Image handle (what animations store) to image bank index (what the
     /// renderer and asset pack use). They are not the same number.
     image_by_handle: BTreeMap<u16, usize>,
+    /// Object handle to definition, indexed directly for O(1) lookup. A
+    /// linear scan over all object definitions was a bottleneck on the
+    /// Deepscape frames, which have over a thousand instances.
+    def_by_handle: Vec<Option<&'a ObjectDef>>,
     ticks: u64,
     /// State of the generator behind the system expression Random (`-1/1`).
     pub rand_state: u32,
@@ -260,6 +264,11 @@ impl<'a> Runtime<'a> {
             if image.handle <= u16::MAX as u32 {
                 image_by_handle.insert(image.handle as u16, index);
             }
+        }
+        let max_handle = game.objects.iter().map(|o| o.handle as usize).max().unwrap_or(0);
+        let mut def_by_handle: Vec<Option<&'a ObjectDef>> = alloc::vec![None; max_handle + 1];
+        for o in &game.objects {
+            def_by_handle[o.handle as usize] = Some(o);
         }
         let mut globals = Vec::new();
         for g in &game.global_values {
@@ -321,6 +330,7 @@ impl<'a> Runtime<'a> {
             string_counts,
             default_layers: Vec::new(),
             image_by_handle,
+            def_by_handle,
             ticks: 0,
             rand_state: 1,
         }
@@ -703,26 +713,28 @@ impl<'a> Runtime<'a> {
     /// player uses (Layer.draw draws `backInstances` then `instances` in list
     /// order). The frame editor's `layer 0` is Fusion's "Layer 1".
     pub fn collect_sprites(&self, out: &mut [Sprite]) -> usize {
-        let mut order: Vec<usize> = (0..self.instances.len()).collect();
-        order.sort_by_key(|&i| {
-            let inst = &self.instances[i];
+        // Precompute the sort key per visible instance once. Recomputing it
+        // inside the comparator did a definition lookup per comparison.
+        let mut order: Vec<(i16, u8, i32, usize)> = Vec::with_capacity(self.instances.len());
+        for (i, inst) in self.instances.iter().enumerate() {
+            if !inst.visible || inst.width <= 0 || inst.height <= 0 {
+                continue;
+            }
             let backdrop = self
                 .object_def(inst.object_info)
                 .map(|d| d.object_type <= 1)
                 .unwrap_or(false);
             // Layer 0 is Fusion's "Layer 1" (back); higher numbers are in
             // front, so they draw later.
-            (inst.layer, !backdrop, inst.z, i)
-        });
+            order.push((inst.layer, !backdrop as u8, inst.z, i));
+        }
+        order.sort_unstable();
         let mut n = 0;
-        for i in order {
+        for (_, _, _, i) in order {
             if n >= out.len() {
                 break;
             }
             let inst = &self.instances[i];
-            if !inst.visible || inst.width <= 0 || inst.height <= 0 {
-                continue;
-            }
             // Only quick backdrops, backdrops, actives and strings draw a
             // sprite. Counters and Text Blitter objects draw glyphs.
             let Some(def) = self.object_def(inst.object_info) else { continue };
@@ -991,9 +1003,10 @@ impl<'a> Runtime<'a> {
     }
 
     fn advance_animations(&mut self) {
-        let defs = self.game.objects.as_slice();
+        let defs = &self.def_by_handle;
+        let mut changed: Vec<u16> = Vec::new();
         for inst in &mut self.instances {
-            let Some(def) = defs.iter().find(|o| o.handle == inst.object_info) else {
+            let Some(def) = defs.get(inst.object_info as usize).copied().flatten() else {
                 continue;
             };
             let Some(anim) = def.animations.iter().find(|a| a.index == inst.animation) else {
@@ -1014,8 +1027,10 @@ impl<'a> Runtime<'a> {
             }
             let back_to = (dir.back_to.max(0) as u16).min(count - 1);
             inst.anim_counter += speed;
+            let mut moved = false;
             while inst.anim_counter > 100 {
                 inst.anim_counter -= 100;
+                moved = true;
                 if inst.frame + 1 < count {
                     inst.frame += 1;
                 } else if dir.repeat <= 0 {
@@ -1037,10 +1052,12 @@ impl<'a> Runtime<'a> {
                     }
                 }
             }
+            if moved {
+                changed.push(inst.handle);
+            }
         }
-        // Refresh hot spots and sizes for every instance.
-        let handles: Vec<u16> = self.instances.iter().map(|i| i.handle).collect();
-        for h in handles {
+        // Refresh hot spots and sizes only where the animation moved.
+        for h in changed {
             self.sync_image(h);
         }
     }
@@ -1134,7 +1151,10 @@ impl<'a> Runtime<'a> {
     }
 
     pub fn object_def(&self, object_info: u16) -> Option<&'a ObjectDef> {
-        self.game.objects.iter().find(|o| o.handle == object_info)
+        self.def_by_handle
+            .get(object_info as usize)
+            .copied()
+            .flatten()
     }
 
     pub fn instance(&self, handle: u16) -> Option<&ObjectInstance> {
