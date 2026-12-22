@@ -266,7 +266,7 @@ fn main() -> ExitCode {
         println!("instances: {}", rt.instances.len());
         println!("events:    {} ran, {} conditions evaluated", rt.events_run, rt.conditions_evaluated);
         println!("globals:   {:?}", rt.globals);
-        let mut sprites = vec![fusion_core::vm::Sprite::default(); 512];
+        let mut sprites = vec![fusion_core::vm::Sprite::default(); 8192];
         let n = rt.collect_sprites(&mut sprites);
         println!("sprites:   {}", n);
         println!("sounds:    {} playing ({} plays requested)", rt.channels.len(), rt.sound_plays.len());
