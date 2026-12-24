@@ -11,9 +11,9 @@
 //
 // Controls:
 //   Left stick / D-pad / touch : move the virtual mouse
-//   A                          : left click, Enter, Space (confirm)
+//   A                          : left click, Enter, Space (confirm, continue, interact)
 //   B                          : unused (does not quit)
-//   X                          : Space (confirm / interact)
+//   X                          : Space (confirm, continue, interact)
 //   Y                          : Z
 //   -                          : open the on-screen keyboard (type letters)
 //   R (hold)                   : Backspace
@@ -1399,20 +1399,20 @@ int main(int argc, char** argv) {
             items[3] = {PROMPT_ICON_PLUS, PROMPT_LBL_EXIT};
             item_count = 4;
         } else if (text_active || this_frame == 6) {
-            items[0] = {PROMPT_ICON_X, PROMPT_LBL_CONTINUE};
+            items[0] = {PROMPT_ICON_A, PROMPT_LBL_CONTINUE};
             items[1] = {PROMPT_ICON_PLUS, PROMPT_LBL_EXIT};
             item_count = 2;
         } else if (this_frame == 22 || this_frame == 25 || this_frame == 28 ||
                    this_frame == 31 || this_frame == 34) {
             items[0] = {PROMPT_ICON_STICK, PROMPT_LBL_MOVE};
-            items[1] = {PROMPT_ICON_X, PROMPT_LBL_INTERACT};
+            items[1] = {PROMPT_ICON_A, PROMPT_LBL_INTERACT};
             items[2] = {PROMPT_ICON_PLUS, PROMPT_LBL_EXIT};
             item_count = 3;
         } else if (this_frame == 23 || this_frame == 26 || this_frame == 29 ||
                    this_frame == 32 || this_frame == 35) {
             // Deepscape frames use Shift (the L button) to run.
             items[0] = {PROMPT_ICON_STICK, PROMPT_LBL_MOVE};
-            items[1] = {PROMPT_ICON_X, PROMPT_LBL_INTERACT};
+            items[1] = {PROMPT_ICON_A, PROMPT_LBL_INTERACT};
             items[2] = {PROMPT_ICON_L, PROMPT_LBL_RUN};
             items[3] = {PROMPT_ICON_PLUS, PROMPT_LBL_EXIT};
             item_count = 4;

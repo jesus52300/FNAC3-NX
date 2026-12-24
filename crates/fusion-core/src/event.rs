@@ -251,6 +251,13 @@ impl<'a> Runtime<'a> {
     }
 
     fn run_event(&mut self, group: &'a EventGroup) {
+        // "Not Always" (-1/-7) is Fusion's run-once latch: the event runs on
+        // the tick its other conditions first become true, and it re-arms when
+        // they become false again. The condition itself is always true.
+        let not_always = group
+            .conditions
+            .iter()
+            .any(|c| c.object_type == -1 && c.num == -7);
         // Split the condition list into AND blocks separated by OR markers.
         let mut blocks: Vec<Vec<&'a Condition>> = Vec::new();
         let mut current: Vec<&'a Condition> = Vec::new();
@@ -275,6 +282,7 @@ impl<'a> Runtime<'a> {
 
         // Fusion runs the actions once when any block is true, with the
         // picking of the first true block.
+        let mut done = false;
         for block in blocks {
             let mut scope = Scope::default();
             let mut ok = true;
@@ -293,10 +301,22 @@ impl<'a> Runtime<'a> {
                 }
             }
             if ok {
+                done = true;
+                let id = self.current_event;
+                if not_always {
+                    if self.not_always_done.contains(&id) {
+                        return;
+                    }
+                    self.not_always_done.push(id);
+                }
                 self.events_run += 1;
                 self.do_actions(&group.actions, &scope);
                 return;
             }
+        }
+        if not_always && !done {
+            let id = self.current_event;
+            self.not_always_done.retain(|x| *x != id);
         }
     }
 

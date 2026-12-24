@@ -23,6 +23,7 @@ Conditions:
 | `-1/-1` | always |
 | `-1/-3` | compare two general values |
 | `-1/-6` | run this event once |
+| `-1/-7` | Not Always: run once while the other conditions stay true; re-arms when they turn false |
 | `-1/-24` | OR |
 | `-1/-25` | OR (logical) |
 | `-1/-28` .. `-1/-33` | compare global value (`=`, `<>`, `<=`, `<`, `>=`, `>`) |
@@ -91,6 +92,14 @@ Expressions: constants, strings, global value, frame width/height/number,
  Sin and `-1/11` Cos (degrees), `-1/19` Left$, `-1/20` Right$, `-1/21` Mid$,
  `-1/22` StringLength and `-1/42` RGB(r,g,b) are implemented; Fusion stores
  each argument as a nested expression that ends at its closing parenthesis.
+
+`-1/-7` (Not Always) is an event latch, not a plain true condition. Like
+Anaconda, an event that has it runs on the tick its other conditions first
+become true, does not run again while they stay true, and re-arms when they
+become false. The Dreamscape dialogue box uses this for its Yes/No prompt:
+event 88 sets the 30-tick input delay (`value 10 = 30`) once, event 89
+decrements it, and events 92/95 wait for `value 10 <= 0` before accepting
+Space. Treating Not Always as always true reset the delay every tick.
 
 Event groups are structural: Fusion stores a group as system condition
 `-1/-10` (parameter 38 = flags, id, name) and an end marker `-1/-11`. The

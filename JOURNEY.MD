@@ -4,6 +4,46 @@ Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`).
 
+## 2026-12-24 — Yes/No choices fixed, A prompt for dialogue (build 1216o)
+
+Fixes after the 1216n hardware report (the tape-player Yes/No question stayed
+stuck and could not be answered; dialogue prompts showed X):
+
+- **Why Yes/No stayed stuck.** Condition `-1/-7` (Not Always) was handled as
+  `true`. Anaconda treats Not Always as an event latch: the event runs once
+  (the tick its other conditions are true), does not run again while they stay
+  true, and re-arms when they become false. In frame 22 (and the other
+  Dreamscape/Theater frames) event 88 sets the Yes/No input delay
+  (`value 10 = 30`), event 89 subtracts 1 while it is above 0, and events
+  92/95 only accept Space when `value 10 <= 0`. With Not Always always true,
+  event 88 reset value 10 to 30 every tick, so the countdown never finished
+  and the prompt never accepted a key. `Runtime` now keeps a per-event
+  `not_always_done` latch (cleared at frame start and re-armed when the
+  conditions turn false).
+- **Dialogue / interact with A.** Button A already sent Space (32) along with
+  Enter and the click, and the left stick / D-pad still send A/D (65/68) to
+  change the Yes/No highlight. The on-screen CONTINUE and INTERACT prompts now
+  show the A icon instead of X. X still sends Space.
+- **Headless check.** Frame 22 with timer event D3 fired: the tape question
+  types out, value 10 counts 30..0 (about 0.5 s at 60 fps), then Space picks
+  the highlighted option. Default (value 9 = 0) picks No: timer PN, event 48
+  `The tape can help you with sleeping well...` and global value 10 = 3.
+  Left (65) then Space picks Yes: timer PY, event 47 `Super-duper! Good luck
+  with the nightmares!` and global value 10 = 2. Intro timer D0 also types
+  and advances through the lines. 0 unimplemented conditions, expressions
+  and actions.
+- **Rock in Deepscape.** Not changed in this build; still needs a hardware
+  check.
+- Checks: `cargo build --release -p fnac-decompile`; headless frame 22 runs
+  above; `python scripts/audit.py`; `bash scripts/build-nro.sh`. The NRO title
+  is `FNAC3 1216o` (868,408 bytes, MD5 `87fcff5bb2843ac77f8852d9b47bd8a6`);
+  `game.fnac` is unchanged from 1216n (3,322,699 bytes, MD5
+  `99cc1e60abfb37016dcd8a17307f2528`, the IR format did not change);
+  `assets.fnac` is unchanged (653,537,472 bytes, MD5
+  `e358d9eb9c7fe0e420788e81c3ff0807`). All are copied to
+  `dist/sd/switch/fnac3/`. Not checked on Switch hardware: the Yes/No choice,
+  the A prompts and the Dreamscape dialogue.
+
 ## 2026-12-22 — Dialogue lines, Yes/No input, B button, Deepscape speed (build 1216n)
 
 Fixes after the 1216m hardware report (dialogue boxes showed only the first

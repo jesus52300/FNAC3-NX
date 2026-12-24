@@ -19,7 +19,7 @@ BUILD       := build
 SOURCES     := source
 INCLUDES    := include
 
-APP_TITLE := FNAC3 1216n
+APP_TITLE := FNAC3 1216o
 APP_AUTHOR  := fnac3-recomp
 APP_VERSION := 0.2.0
 NO_ICON     := 1

@@ -40,7 +40,20 @@ and risk. A high impact with a low effort goes first.
 - **Hardware sixth.** A readable Menu is the first useful hardware test. The
   old preview NRO already proved the toolchain and image path.
 
-## Latest fixes (2026-12-22, build 1216n)
+## Latest fixes (2026-12-24, build 1216o)
+
+- **Yes/No choices stuck (root cause).** Condition `-1/-7` (Not Always) was
+  treated as always true. In Fusion it is the run-once latch: the event runs
+  once on the tick its other conditions become true and re-arms when they are
+  false. Frame 22 event 88 set the dialogue input delay (`value 10 = 30`) on
+  every tick, so events 92/95 (which wait for `value 10 <= 0` before accepting
+  Space) never fired. The runtime now latches Not Always events.
+- **Button prompts.** The CONTINUE and INTERACT prompts now show the A icon.
+  Button A already sends Space (32) together with Enter and the mouse click;
+  the left stick / D-pad still change the Yes/No highlight (A/D keys).
+- **Rock in Deepscape.** Not changed in this build.
+
+## Fixes in build 1216n
 
 - **Dialogue text cut to one line.** Action `2/49` (set alterable string) used
   the first literal of the text parameter only. It now evaluates the whole
