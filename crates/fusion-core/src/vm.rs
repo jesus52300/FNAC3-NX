@@ -220,6 +220,8 @@ pub struct Runtime<'a> {
     /// Events with a "Not Always" condition that already ran for the current
     /// true period. Cleared when their conditions turn false again.
     pub not_always_done: Vec<u64>,
+    /// Last trigger time per event for the RestrictFor condition (-1/-4).
+    pub restrict_last: BTreeMap<u64, f64>,
     /// Playing samples. Channels live across frames, like the original
     /// runtime, so music started in one frame keeps playing in the next.
     pub channels: Vec<SoundChannel>,
@@ -317,6 +319,7 @@ impl<'a> Runtime<'a> {
             timer_hit: Vec::new(),
             group_active: BTreeMap::new(),
             not_always_done: Vec::new(),
+            restrict_last: BTreeMap::new(),
             channels: Vec::new(),
             sound_plays: Vec::new(),
 
@@ -396,6 +399,7 @@ impl<'a> Runtime<'a> {
         self.timers.clear();
         self.events_once.clear();
         self.not_always_done.clear();
+        self.restrict_last.clear();
         self.frame_time_ms = 0.0;
         self.timer_base_ms = 0.0;
         self.loop_stop = false;

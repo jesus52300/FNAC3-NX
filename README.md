@@ -26,7 +26,7 @@ The runtime side is a working recompilation core, not a finished game.
 | Objects, frames, instances, events | **Works.** 859 objects, 88 frames, 33,190 instances, 17,320 conditions and 20,953 actions. |
 | Images and sounds | **Works.** 3,270 images and 138 sounds are extracted. Colour-key transparency (magenta/green sprite backgrounds) is applied on decode. |
 | Image pack for the Switch | **Works.** BC1/BC3 `assets.fnac` (649 MB for this game); images used by the `PixelScrambleRev` shader are lossless RGBA8 so the shader subtraction is exact. |
-| Event VM | **Core works:** values, flags, groups, timers, Not Always run-once events, object picking, collisions, animation, mouse, object creation, counter digits and Text Blitter text. Missing opcodes are reported, never guessed. |
+| Event VM | **Core works:** values, flags, groups, timers, Not Always run-once events, RestrictFor throttles, object picking, collisions, animation, mouse, object creation, counter digits and Text Blitter text. Missing opcodes are reported, never guessed. |
 | deko3d renderer | **Works in Eden:** textures, sprite culling and batching, layers, ink add/subtract, virtual mouse. The current runtime is not yet tested on hardware. |
 | Menu | **Partial.** Frame 4 loads, page creation, alpha and Text Blitter text run. Most other Text Blitter actions and the final layer effects are still missing. |
 | Audio | **Works in the NRO.** `sounds.fnac` holds the 138 samples (20 MB); the frontend decodes Ogg Vorbis and mixes to 48 kHz `audout` with channels, volume, pan and frequency. The mixer keeps its cursor across heavy frames and loops samples itself. Hardware check of the latest mixer is open. |

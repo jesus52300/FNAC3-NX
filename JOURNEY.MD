@@ -4,6 +4,38 @@ Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`).
 
+## 2026-12-24 — Night 1 loads: RestrictFor condition (build 1216p)
+
+Fix after the 1216o hardware report (the first night did not load after the
+Night Intro; it stayed on the Loading screen and a loud looping sound kept
+playing):
+
+- **Night 1 stuck on Loading (root cause).** Condition `-1/-4` (Restrict
+  actions for N ms, Anaconda `RestrictFor`) was not implemented. It fires
+  once, then not again until more than N ms have passed since the last
+  trigger. Frame 5 (Night Intro) uses it to move on to frame 8 (Loading).
+  The runtime now keeps a last trigger time per event (`restrict_last`,
+  cleared at frame start) and reports `-1/-4` as implemented.
+- **Headless check.** Frame 5 for 600 ticks with the 1216p build: tick 420
+  jumps to frame 8 (Loading), tick 480 jumps to frame 9 (Frame 2), 0
+  unimplemented conditions, expressions and actions.
+- **Still open.** The loud looping sound: sound channels stay alive across a
+  frame jump, so the Deepscape "Shadows" loop (frame 23, channel 3) keeps
+  playing in Loading, and Loading's `StartLoop "RV"` increases channel 3
+  volume and frequency. The planned fix is to stop channels on frame change;
+  not in this build. Deepscape dialogue: the box and Text Blitter are placed
+  at world x=128/40 while the camera scroll X is 2016, so they land at
+  screen x=-1888 and are not drawn. Not changed in this build. Deepscape rock:
+  still not changed.
+- Checks: `cargo build --release -p fnac-decompile`; headless frame 5 run
+  above; `python scripts/audit.py`; `bash scripts/build-nro.sh`. The NRO title
+  is `FNAC3 1216p` (872,504 bytes, MD5 `f671379438ec408890ca0c078f85cef7`);
+  `game.fnac` is unchanged (3,322,699 bytes, MD5
+  `99cc1e60abfb37016dcd8a17307f2528`); `assets.fnac` is unchanged
+  (653,537,472 bytes, MD5 `e358d9eb9c7fe0e420788e81c3ff0807`). All are copied
+  to `dist/sd/switch/fnac3/`. Not checked on Switch hardware: the Night 1
+  load, the sound and the Deepscape dialogue.
+
 ## 2026-12-24 — Yes/No choices fixed, A prompt for dialogue (build 1216o)
 
 Fixes after the 1216n hardware report (the tape-player Yes/No question stayed

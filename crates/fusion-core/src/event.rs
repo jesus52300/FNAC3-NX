@@ -369,6 +369,22 @@ impl<'a> Runtime<'a> {
                 compare(a, b, op)
             }
             (-1, -6) => self.first_time_once(cond),
+            // Restrict actions for N ms: fires once, then not again until N ms
+            // have passed since the last trigger. Anaconda
+            // player/event/conditions/system.pyx RestrictFor.
+            (-1, -4) => {
+                let ms = self.timer_param(&cond.params, scope)?;
+                let key = self.current_event;
+                let now = self.time_ms;
+                let due = match self.restrict_last.get(&key).copied() {
+                    Some(last) => now - last > ms,
+                    None => true,
+                };
+                if due {
+                    self.restrict_last.insert(key, now);
+                }
+                due
+            }
             // OnLoop "name": true while that fast loop runs.
             (-1, -16) => {
                 let name = self.param_text(&cond.params, 0).unwrap_or_default();
@@ -2484,6 +2500,7 @@ pub const IMPLEMENTED_CONDITIONS: &[(i16, i16)] = &[
     (-1, -7),
     (-1, -3),
     (-1, -6),
+    (-1, -4),
     (-1, -24),
     (-1, -25),
     (-1, -28),

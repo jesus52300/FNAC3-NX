@@ -287,6 +287,17 @@ fn main() -> ExitCode {
                 }
             }
         }
+        if std::env::var_os("FNAC_DEBUG_SCROLL").is_some() {
+            println!("scroll:    ({}, {}) window {}x{}", rt.scroll_x, rt.scroll_y,
+                     game.meta.window_width, game.meta.window_height);
+            for inst in &rt.instances {
+                if matches!(inst.object_info, 312 | 350 | 121 | 319 | 320 | 347) {
+                    println!("  inst {} info {} at ({},{}) vis {} vals {:?} flags {:08x} strings {:?}",
+                             inst.handle, inst.object_info, inst.x, inst.y, inst.visible,
+                             inst.values, inst.flags, inst.strings);
+                }
+            }
+        }
         if std::env::var_os("FNAC_DEBUG_SOUNDS").is_some() {
             for (h, name) in rt.sound_plays.iter().take(16) {
                 let known = game.sounds.iter().any(|s| s.handle == *h || s.name == *name);

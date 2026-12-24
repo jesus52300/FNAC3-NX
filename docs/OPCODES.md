@@ -24,6 +24,7 @@ Conditions:
 | `-1/-3` | compare two general values |
 | `-1/-6` | run this event once |
 | `-1/-7` | Not Always: run once while the other conditions stay true; re-arms when they turn false |
+| `-1/-4` | Restrict actions for N ms: fires once, then not again until N ms since the last trigger |
 | `-1/-24` | OR |
 | `-1/-25` | OR (logical) |
 | `-1/-28` .. `-1/-33` | compare global value (`=`, `<>`, `<=`, `<`, `>=`, `>`) |
@@ -100,6 +101,13 @@ become false. The Dreamscape dialogue box uses this for its Yes/No prompt:
 event 88 sets the 30-tick input delay (`value 10 = 30`) once, event 89
 decrements it, and events 92/95 wait for `value 10 <= 0` before accepting
 Space. Treating Not Always as always true reset the delay every tick.
+
+`-1/-4` (Restrict actions for N ms) is the per-event throttle from Anaconda
+(`RestrictFor`). It is true the first time, and after that only when more
+than N ms have passed since its last trigger. The runtime keeps one last
+trigger time per event (`restrict_last`, cleared at frame start). The Night
+Intro (frame 5) jumps to Loading (frame 8) through such an event; without it
+the jump never ran and the intro stayed on its first part.
 
 Event groups are structural: Fusion stores a group as system condition
 `-1/-10` (parameter 38 = flags, id, name) and an end marker `-1/-11`. The
@@ -233,7 +241,6 @@ counts order the work; the table above lists what the runtime already runs.
 | `-1/-29` | 3 |
 | `33/-36` | 3 |
 | `-1/-1` | 2 |
-| `-1/-4` | 2 |
 | `-4/-7` | 2 |
 | `2/-34` | 2 |
 | `35/-85` | 2 |

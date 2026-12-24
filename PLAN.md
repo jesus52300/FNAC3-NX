@@ -40,7 +40,25 @@ and risk. A high impact with a low effort goes first.
 - **Hardware sixth.** A readable Menu is the first useful hardware test. The
   old preview NRO already proved the toolchain and image path.
 
-## Latest fixes (2026-12-24, build 1216o)
+## Latest fixes (2026-12-24, build 1216p)
+
+- **Night 1 stuck on Loading (root cause).** Condition `-1/-4` (Restrict
+  actions for N ms, Anaconda `RestrictFor`) was missing. It fires once, then
+  not again until N ms since the last trigger. Frame 5 (Night Intro) uses it
+  to jump to frame 8 (Loading). The runtime keeps `restrict_last` per event,
+  cleared at frame start. Headless frame 5: tick 420 jumps to frame 8, tick
+  480 to frame 9 (Frame 2), 0 unimplemented.
+- **Open: looping sound across frame jump.** Channels stay alive across
+  frames, so the Deepscape "Shadows" loop (channel 3) keeps playing in
+  Loading and Loading's `StartLoop "RV"` makes it louder and faster. Plan:
+  stop channels when the frame changes. Not in this build.
+- **Open: Deepscape dialogue off-screen.** Box (object 319) and Text Blitter
+  (320) are at world x=128/40; scroll X is 2016 (camera on Mary), so screen x
+  is -1888 and the Switch frontend culls them. The events only set Y. Not in
+  this build; needs the real HUD/layer X rule.
+- **Open: rock in Deepscape.** Not changed.
+
+## Fixes in build 1216o
 
 - **Yes/No choices stuck (root cause).** Condition `-1/-7` (Not Always) was
   treated as always true. In Fusion it is the run-once latch: the event runs

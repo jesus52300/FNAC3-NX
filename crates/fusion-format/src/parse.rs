@@ -1109,6 +1109,9 @@ impl GameBuilder {
                     self.report.instances += frame.instances.len();
                 }
                 FRAME_LAYERS => {
+                    if std::env::var_os("FNAC_DEBUG_LAYERS").is_some() {
+                        eprintln!("frame {} layers chunk {} bytes: {:02x?}", frame.name, payload.len(), &payload[..payload.len().min(400)]);
+                    }
                     let mut lr = Reader::new(&payload);
                     let count = lr.u32().unwrap_or(0).min(4096) as usize;
                     for _ in 0..count {
