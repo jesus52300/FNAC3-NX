@@ -20,9 +20,9 @@ SOURCES     := source
 INCLUDES    := include
 
 APP_TITLE := FNAC3 1216q
-APP_AUTHOR  := fnac3-recomp
+APP_AUTHOR  := jesus5230
 APP_VERSION := 0.2.0
-NO_ICON     := 1
+APP_ICON    := $(CURDIR)/icon.jpg
 
 ARCH    := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
 
@@ -54,7 +54,7 @@ INCLUDE  := $(foreach dir,$(INCLUDES),-I"$(CURDIR)/$(dir)") \
             $(foreach dir,$(LIBDIRS),-I"$(dir)/include")
 LIBPATHS := $(foreach dir,$(LIBDIRS),-L"$(dir)/lib")
 
-NROFLAGS := --nacp="$(CURDIR)/$(TARGET).nacp"
+NROFLAGS := --nacp="$(CURDIR)/$(TARGET).nacp" --icon="$(APP_ICON)"
 
 CFILES   := $(foreach dir,$(SOURCES),$(wildcard $(dir)/*.c))
 CPPFILES := $(foreach dir,$(SOURCES),$(wildcard $(dir)/*.cpp))
