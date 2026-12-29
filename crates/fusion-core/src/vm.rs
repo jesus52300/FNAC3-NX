@@ -68,6 +68,8 @@ pub struct Object<'a> {
     pub effect: Option<u16>,
     /// Raw 32-bit parameters of that shader.
     pub effect_params: Vec<u32>,
+    /// Colour to replace and the new one, as `Sprite` effects use them.
+    pub replaced_color: Option<(u32, u32)>,
     /// 0-31, counter-clockwise from the right.
     pub direction: usize,
     pub animation: Animation,
@@ -569,6 +571,7 @@ impl<'a> Runtime<'a> {
             alpha: 0,
             effect: shader.then_some(def.effect_id as u16),
             effect_params: def.effect_params.clone(),
+            replaced_color: None,
             direction,
             animation: Animation::default(),
             image: None,

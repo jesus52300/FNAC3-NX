@@ -26,6 +26,17 @@ impl Texture {
     }
 }
 
+/// Random number 0..1 of GrainPS2.fx for a place in the texture.
+fn grain(x: f32, y: f32) -> f32 {
+    let a = [97.409_09, 148.413_16, 56.205_41, 44.687_805_f32];
+    let mut r = [x, y, x, y];
+    for i in 0..12 {
+        let dot: f32 = r.iter().zip(a).map(|(r, a)| r * a).sum();
+        r[i % 4] = dot - dot.floor();
+    }
+    r[0]
+}
+
 pub struct Renderer {
     assets: AssetReader,
     textures: HashMap<u16, Option<Texture>>,
@@ -74,6 +85,10 @@ impl Renderer {
         let mut sprites = std::mem::take(&mut self.sprites);
         rt.collect_sprites(&mut sprites);
         for s in &sprites {
+            if s.image == SCREEN_IMAGE {
+                let screen = Texture { width, height, rgba: canvas.clone() };
+                self.textures.insert(s.image, Some(screen));
+            }
             self.load(s.image);
             if matches!(s.effect, EFFECT_SCRAMBLE | EFFECT_LIGHT) {
                 self.load(s.key_image);
@@ -140,14 +155,35 @@ impl Renderer {
                         texel[3] = 255.0;
                     }
                     (EFFECT_BLUR, _) => {
-                        for t in [-1.0, -0.66, -0.33, 0.33, 0.66, 1.0] {
+                        for t in [-1.0, -0.66, -0.33, 0.33, 0.66, 1.0f32] {
                             let (w, h) = (tex.width as f32, tex.height as f32);
                             let more = tex.pixel(u + s.p0 * t * w, v + s.p1 * t * h);
+                            let weight = if t.abs() < 0.5 { s.p2 } else { 1.0 };
                             for (c, m) in texel.iter_mut().zip(more) {
-                                *c += m;
+                                *c += m * weight;
                             }
                         }
-                        texel = texel.map(|c| c / 7.0);
+                        texel = texel.map(|c| c / (5.0 + 2.0 * s.p2));
+                    }
+                    (EFFECT_GRAIN, _) => {
+                        let at = (u / tex.width as f32 + s.p0, v / tex.height as f32 + s.p0);
+                        let light = (1.0 - grain(at.0, at.1) * s.p1).max(0.0);
+                        for c in &mut texel[..3] {
+                            *c *= light;
+                        }
+                    }
+                    (EFFECT_REPLACE, _) => {
+                        let color = |packed: f32| {
+                            let c = (packed as u32).to_le_bytes();
+                            [c[0], c[1], c[2]].map(f32::from)
+                        };
+                        // BC1 moves the colours of the picture a little.
+                        if texel.iter().zip(color(s.p0)).all(|(c, f)| (c - f).abs() < 16.0) {
+                            texel[..3].copy_from_slice(&color(s.p1));
+                        }
+                        for (c, m) in texel.iter_mut().zip(color(s.p2)) {
+                            *c += (m - *c) * s.p3;
+                        }
                     }
                     _ => {}
                 }

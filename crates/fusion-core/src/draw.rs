@@ -20,14 +20,22 @@ pub const EFFECT_NONE: u32 = 0;
 pub const EFFECT_MASK: u32 = 1;
 /// Subtract the key image, wrapping below zero.
 pub const EFFECT_SCRAMBLE: u32 = 2;
-/// Blur along a line: `p0`, `p1` half its length in texture units.
+/// Blur along a line: `p0`, `p1` half its length in texture units, `p2` the
+/// weight of the two samples next to the middle.
 pub const EFFECT_BLUR: u32 = 3;
 /// Multiply with one minus the alpha of the key image. The key image pixel is
 /// `(u * p0 + p2, v * p1 + p3)`, all in image pixels.
 pub const EFFECT_LIGHT: u32 = 4;
+/// Dark noise: `p0` seed, `p1` strength.
+pub const EFFECT_GRAIN: u32 = 5;
+/// Draw the colour `p0` as `p1`, then mix with the colour `p2` by the amount
+/// `p3`. The colours are `red + green * 256 + blue * 65536`.
+pub const EFFECT_REPLACE: u32 = 6;
 
 /// `Sprite::image` of a rectangle in one colour.
 pub const WHITE_IMAGE: u16 = u16::MAX;
+/// `Sprite::image` of everything drawn before this sprite.
+pub const SCREEN_IMAGE: u16 = u16::MAX - 1;
 
 /// One picture to draw. `FnacSprite` in `nro/source/main.cpp` has the same
 /// layout.
@@ -62,6 +70,18 @@ pub struct Sprite {
     /// Relative to `x` and `y`.
     pub pivot_x: f32,
     pub pivot_y: f32,
+}
+
+impl Sprite {
+    /// The DirBlur shaders. "x2" has five samples and "x3" seven.
+    fn blur(&mut self, name: &str, length: u32, angle: u32) {
+        let length = f64::from(f32::from_bits(length));
+        let angle = f64::from(f32::from_bits(angle));
+        self.effect = EFFECT_BLUR;
+        self.p0 = (cos_degrees(angle) * length) as f32;
+        self.p1 = (sin_degrees(angle) * length) as f32;
+        self.p2 = if name.contains("x2") { 0.0 } else { 1.0 };
+    }
 }
 
 /// Characters of a counter in the order of its images.
@@ -108,6 +128,29 @@ impl<'a> Runtime<'a> {
                 combine_shade(out, first);
             }
         }
+        // The blur of a whole frame. The renderers do the PixelScaler shader.
+        let shader = self.frame_shader().and_then(|s| self.game.shaders.get(s as usize));
+        if let (Some(name), [length, angle, ..]) =
+            (shader.map(|s| s.name.as_str()), self.frame_effect_params.as_slice())
+        {
+            if name.starts_with("DirBlur") {
+                let (width, height) = (self.game.meta.window_width, self.game.meta.window_height);
+                let mut screen = Sprite {
+                    image: SCREEN_IMAGE,
+                    width,
+                    height,
+                    u1: width as f32,
+                    v1: height as f32,
+                    red: 255,
+                    green: 255,
+                    blue: 255,
+                    alpha: 255,
+                    ..Default::default()
+                };
+                screen.blur(name, *length, *angle);
+                out.push(screen);
+            }
+        }
     }
 
     /// Add a sprite when a part of it is inside the window.
@@ -152,8 +195,6 @@ impl<'a> Runtime<'a> {
         };
         let shader = object.effect.and_then(|e| self.game.shaders.get(e as usize));
         let param = |name: &str| self.effect_param(object, name).map_or(0, |(_, raw)| raw);
-        // shortcut: GrainPS2 (two objects in the frames 48 and 49) draws as a
-        // plain sprite, add it when those frames need the noise.
         match shader.map_or("", |s| s.name.split('.').next().unwrap_or("")) {
             "Difference" => s.blend = BLEND_DIFFERENCE,
             "SimpleMask" => {
@@ -168,14 +209,20 @@ impl<'a> Runtime<'a> {
             }
             // The renderer swaps `u0` and `u1`.
             "FlipX" => s.u0 = 1.0,
-            name if name.starts_with("DirBlur") => {
-                let length = f64::from(f32::from_bits(param("fCoeff")));
-                let angle = f64::from(f32::from_bits(param("fAngle")));
-                s.effect = EFFECT_BLUR;
-                s.p0 = (cos_degrees(angle) * length) as f32;
-                s.p1 = (sin_degrees(angle) * length) as f32;
+            // shortcut: the switches iR, iG, iB and iInvert are on and iA is
+            // off in every use, read them when a use differs.
+            "GrainPS2" => {
+                s.effect = EFFECT_GRAIN;
+                s.p0 = f32::from_bits(param("fSeed"));
+                s.p1 = f32::from_bits(param("fStrength"));
             }
+            name if name.starts_with("DirBlur") => s.blur(name, param("fCoeff"), param("fAngle")),
             _ => {}
+        }
+        // Only the boss of frame 17 does this. Its other shader is SimpleMask.
+        if let Some((from, to)) = object.replaced_color {
+            s.effect = EFFECT_REPLACE;
+            [s.p0, s.p1, s.p2] = [from, to, param("fC")].map(|c| (c & 0xFF_FFFF) as f32);
         }
         s
     }
@@ -407,5 +454,14 @@ mod tests {
         assert_eq!(counter_text(&counter, Number::Int(7)), "007");
         assert_eq!(counter_text(&counter, Number::Int(-7)), "-007");
         assert_eq!(counter_text(&CounterDef::default(), Number::Int(7)), "7");
+    }
+
+    #[test]
+    fn blur_of_the_two_shaders() {
+        let (mut two, mut three) = (Sprite::default(), Sprite::default());
+        two.blur("DirBlur x2.fx", 0.005f32.to_bits(), 0f32.to_bits());
+        three.blur("DirBlur x3.fx", 0.005f32.to_bits(), 90f32.to_bits());
+        assert_eq!((two.p0, two.p1, two.p2), (0.005, 0.0, 0.0));
+        assert!(three.p0.abs() < 1e-6 && (three.p1 - 0.005).abs() < 1e-6 && three.p2 == 1.0);
     }
 }

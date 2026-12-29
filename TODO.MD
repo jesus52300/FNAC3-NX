@@ -8,12 +8,6 @@ See `PLAN.md` for the full plan and `JOURNEY.MD` for what each build changed.
 
 All of these are visual only. None blocks the game.
 
-- [ ] **Replace colour (`2/84`).** The last action without code. One use:
-      frame 17 (Candy's Adventure), event 265. The runtime reports it.
-- [ ] **`GrainPS2` noise.** Objects 664 and 668 (frames 48 and 49) draw
-      without their noise shader.
-- [ ] **`DirBlur` frame shader.** Frames 10 and 46 to 49 draw without the
-      directional blur.
 - [ ] **Frame 38 cross-fade.** It starts from black, not from the picture of
       the frame before.
 - [ ] **Difference ink.** Drawn with the exclusion blend, which is close but
@@ -27,6 +21,9 @@ All of these are visual only. None blocks the game.
 - [x] Rock texture in Deepscape at half width: it was a texture tile size
       error, and it also broke the "12 AM" text of the nights.
 - [x] Bed dialogue in Dreamscape: "Go to sleep?" opens and starts the night.
+- [x] Replace colour (`2/84`, the angry boss of Candy's Adventure), `GrainPS2`
+      noise (frames 48 and 49) and the `DirBlur` shader of whole frames
+      (Game Over and frames 46 to 49).
 - [x] Gray base and red creature behind Deepscape 1: not seen in the new
       renders of frame 23.
 

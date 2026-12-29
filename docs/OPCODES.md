@@ -6,11 +6,8 @@ Generated from the real v1.0.3 executable (Fusion build 287).
 
 The code is the list: the match arms of `eval_condition` and `do_action` in
 `crates/fusion-core/src/event.rs`. `python scripts/audit.py` compares them with
-the decompiled game and writes `work/audit.md`. As of build 1216q:
-
-- conditions of the game without code: none
-- actions of the game without code: `2/84` (replace colour, one use: frame 17,
-  event 265)
+the decompiled game and writes `work/audit.md`. As of build 1216q every
+condition and action that the game uses has code.
 
 The tables below explain the common ones. They are not complete.
 

@@ -12,8 +12,8 @@ The pack format changed (`PACK_VERSION` 16), so **the NRO needs a new
 `game.fnac`**. `assets.fnac` and `sounds.fnac` stay the same.
 
 - **Engine.** `fusion-core` is split into events, values, movement, collision,
-  animation, sound, Ini and draw modules. Every condition of the game has
-  code, and every action except `2/84` (replace colour, one use). Movement,
+  animation, sound, Ini and draw modules. Every condition and every
+  action that the game uses has code. Movement,
   Platform, Box2D rope, fine collision, qualifiers, loops, layers, fades and
   mouse conditions run now.
 - **Headless runs.** `fnac-decompile game.fnac --run N` can start any frame,
@@ -31,18 +31,21 @@ The pack format changed (`PACK_VERSION` 16), so **the NRO needs a new
   64-byte step; the hardware reads 32.
 - **White fog in the nights.** Layer 2 of frame 9 has a subtract effect on
   the whole layer. It was ignored. The flashlight now cuts through it.
+- **Shaders.** `DirBlur` on a whole frame (Game Over shakes sideways again,
+  and frames 46 to 49), `GrainPS2` noise and the replaced colour of the boss in
+  frame 17. The Switch draws a blurred frame to an off-screen picture first.
 - **Sound.** Each playing sound has its own Ogg decoder and streams, so no
   sample is fully decoded in memory first.
-- **Checks.** Unit tests: 9 in `fusion-core`, 2 in `fusion-format`. All 68
+- **Checks.** Unit tests: 10 in `fusion-core`, 2 in `fusion-format`. All 68
   frames run 600 ticks headless with no crash and no missing opcode.
   Scripted headless: Menu, New Game, intro, Dreamscape 1, bed, night, save;
   nights 1 and 2 idle reach 6 AM, nights 3 to 6 idle end in Game Over. Eden:
-  frames 4, 9, 17, 22, 23 and 24 viewed at 60 fps; A starts a new game, stick
+  frames 4, 9, 10, 17, 22, 23, 24, 46 and 49 viewed at 60 fps; A starts a new game, stick
   and D-pad walk in Dreamscape.
 - **Not checked:** Switch hardware, how the sound is to the ear, and a side by
   side comparison with the PC game.
-- NRO title `FNAC3 1216q` (888,888 bytes, MD5
-  `393b977e9ee6bcb71817270d59bfb72d`); `game.fnac` 1,976,944 bytes, MD5
+- NRO title `FNAC3 1216q` (892,984 bytes, MD5
+  `4de5ffab9a57a52b02d8f2f8087cee26`); `game.fnac` 1,976,944 bytes, MD5
   `f43d1e2b7f1f55627d037460d871d5a3`; `assets.fnac` MD5
   `e358d9eb9c7fe0e420788e81c3ff0807`, not changed.
 

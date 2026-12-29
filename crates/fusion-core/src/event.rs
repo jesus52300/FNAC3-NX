@@ -985,6 +985,10 @@ impl<'a> Runtime<'a> {
                     self.set_effect_param(shader, &mut params, &name, value);
                     object(self, &mut |o| o.effect_params = core::mem::take(&mut params));
                 }
+                (2, 84) => {
+                    let colors = (int(0) as u32, int_at(p, 1, 0) as u32);
+                    object(self, &mut |o| o.replaced_color = Some(colors));
+                }
                 (2, 65) | (33, 65) => {
                     let alpha = first(self).int().clamp(0, 255);
                     object(self, &mut |o| o.alpha = alpha);

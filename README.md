@@ -27,7 +27,7 @@ a pass on real hardware and a comparison with the PC game.
 | Objects, frames, instances, events | **Works.** 859 objects, 88 frames, 33,190 instances, 17,320 conditions and 20,953 actions. |
 | Images and sounds | **Works.** 3,270 images and 138 sounds are extracted. Colour-key transparency (magenta/green sprite backgrounds) is applied on decode. |
 | Image pack for the Switch | **Works.** BC1/BC3 `assets.fnac` (649 MB for this game); images used by the `PixelScrambleRev` shader are lossless RGBA8 so the shader subtraction is exact. |
-| Event VM | **Works.** Every condition and every action the game uses has code, except `2/84` (replace colour, one use). Movement, Platform, Box2D rope, fine collision, Text Blitter, layers and the Ini save file included. |
+| Event VM | **Works.** Every condition and every action the game uses has code. Movement, Platform, Box2D rope, fine collision, Text Blitter, layers and the Ini save file included. |
 | deko3d renderer | **Works in Eden at 60 fps:** textures, layers, ink and layer effects, the shaders of the zoomed frames, night darkness and flashlight, fades. |
 | Menu, Dreamscape, Deepscape, Theater, minigames | **Run** headless and react to input. Several of them are viewed in Eden. |
 | Nights | **Run.** Idle headless runs of nights 1 and 2 reach 6 AM; nights 3 to 6 end in a jumpscare. Not compared side by side with the PC game. |

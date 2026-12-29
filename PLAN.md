@@ -11,15 +11,14 @@ logic from a video or a screenshot.
 
 ## Order
 
-Text, sound, the save file, movement, Platform and Box2D are done. Only one
-action (`2/84`) has no code. What is left is mostly checks:
+Text, sound, the save file, movement, Platform and Box2D are done. Every
+condition and action of the game has code. What is left is mostly checks:
 
 1. **Real-hardware pass.** Run build 1216q on a console: 60 fps, memory,
    sound, controls and clean exit. The list is in `TODO.MD`.
 2. **Night parity pass.** Compare each night with the PC game at fixed times:
    cameras, doors, power and scares.
-3. **Visual gaps.** `2/84`, `GrainPS2`, `DirBlur`, the frame 38 cross-fade and
-   the exact difference blend.
+3. **Visual gaps.** The frame 38 cross-fade and the exact difference blend.
 
 ## Latest fixes (2026-12-29, build 1216q)
 

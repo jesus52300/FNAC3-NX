@@ -50,6 +50,8 @@
 #define WHITE_SLOT (MAX_IMAGES - 1)
 // The Switch button prompt atlas sits in its own descriptor slot.
 #define PROMPT_SLOT (WHITE_SLOT - 1)
+// Descriptor of the off-screen picture, for effects on the whole frame.
+#define SCREEN_SLOT (WHITE_SLOT - 2)
 #define PROMPT_VERTICES (MAX_SPRITES * 6 + 8192)
 // Prompt toggle row, in frame 4 coordinates below Settings Button 2.
 #define TOGGLE_X 1728.0f
@@ -78,6 +80,7 @@ static_assert(sizeof(FnacSprite) == 76, "FnacSprite layout matches Rust");
 enum { BLEND_NORMAL, BLEND_ADD, BLEND_SUBTRACT, BLEND_DIFFERENCE, BLEND_GRID, BLEND_COUNT };
 enum { EFFECT_NONE, EFFECT_MASK, EFFECT_SCRAMBLE, EFFECT_BLUR, EFFECT_LIGHT };
 #define WHITE_IMAGE 0xFFFF
+#define SCREEN_IMAGE 0xFFFE
 
 int fnac_init(const uint8_t* data, size_t len, uint32_t seed);
 int fnac_start(int32_t frame);
@@ -155,6 +158,9 @@ static DkImage g_framebuffers[FB_NUM];
 static DkMemBlock g_fbMem;
 static DkCmdBuf g_cmdbuf;
 static DkImageView g_fbView[FB_NUM];
+// The game draws here first when a shader works on the whole frame.
+static DkImage g_screen;
+static DkImageView g_screenView;
 static DkMemBlock g_cmdMem;
 static DkMemBlock g_codeMem;
 static uint32_t g_codeOffset;
@@ -796,7 +802,7 @@ static void graphics_init(void) {
     step("g3 fb block");
 
     DkMemBlockMaker mm;
-    dkMemBlockMakerDefaults(&mm, g_device, mem_size(FB_NUM * fbSize));
+    dkMemBlockMakerDefaults(&mm, g_device, mem_size((FB_NUM + 1) * fbSize));
     mm.flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
     g_fbMem = dkMemBlockCreate(&mm);
     boot_log("fb block", (long)dkMemBlockGetSize(g_fbMem));
@@ -807,6 +813,7 @@ static void graphics_init(void) {
         dkImageInitialize(&g_framebuffers[i], &fbLayout, g_fbMem, i * fbSize);
         images[i] = &g_framebuffers[i];
     }
+    dkImageInitialize(&g_screen, &fbLayout, g_fbMem, FB_NUM * fbSize);
     DkSwapchainMaker sm;
     dkSwapchainMakerDefaults(&sm, g_device, nwindowGetDefault(), images, FB_NUM);
     g_swapchain = dkSwapchainCreate(&sm);
@@ -837,6 +844,7 @@ static void graphics_init(void) {
     // start of every frame list; a separate pre-recorded bind list would live
     // in the same command memory that dkCmdBufClear recycles each frame.
     for (int i = 0; i < FB_NUM; i++) dkImageViewDefaults(&g_fbView[i], &g_framebuffers[i]);
+    dkImageViewDefaults(&g_screenView, &g_screen);
     step("g7 bind fb");
 
     uint32_t vertexSize = PROMPT_VERTICES * sizeof(Vtx);
@@ -853,6 +861,15 @@ static void graphics_init(void) {
     g_descAddr = g_vertexAddr + vertexSize;
     g_samplerAddr = g_descAddr + descSize;
     step("g8 data mem");
+
+    // The blending leaves values in the alpha of the picture. It is opaque.
+    DkImageView screen = g_screenView;
+    screen.swizzle[3] = DkImageSwizzle_One;
+    DkImageDescriptor screenDesc;
+    dkImageDescriptorInitialize(&screenDesc, &screen, false, false);
+    memcpy((void*)((uintptr_t)dkMemBlockGetCpuAddr(g_dataMem) + (g_descAddr - base) +
+                   SCREEN_SLOT * sizeof(DkImageDescriptor)),
+           &screenDesc, sizeof(screenDesc));
 
     DkSampler sampler;
     dkSamplerDefaults(&sampler);
@@ -1393,8 +1410,25 @@ int main(int argc, char** argv) {
         int bg_vertices = vn;
 
         int drawn = 0;
+        bool offscreen = false;
         for (size_t i = 0; i < count; i++) {
             const FnacSprite& s = sprites[i];
+            if (s.image == SCREEN_IMAGE) {
+                // The picture has the size of the display, with the game in
+                // the middle of it.
+                float w = (float)g_gameW * g_scale / FB_WIDTH, h = (float)g_gameH * g_scale / FB_HEIGHT;
+                float u = g_offX / FB_WIDTH, v = g_offY / FB_HEIGHT;
+                g_quad_start[drawn] = vn;
+                g_quad_image[drawn] = SCREEN_SLOT;
+                g_quad_key[drawn] = WHITE_SLOT;
+                g_quad_blend[drawn] = BLEND_NORMAL;
+                vn += emit_quad(verts + vn, 0.0f, 0.0f, (float)g_gameW, (float)g_gameH, u, v, u + w,
+                                v + h, 255, 255, 255, 255, (float)s.effect, s.p0 * w, s.p1 * h,
+                                s.p2, s.p3);
+                drawn++;
+                offscreen = true;
+                continue;
+            }
             uint32_t image = s.image == WHITE_IMAGE ? WHITE_SLOT : s.image;
             if (image >= MAX_IMAGES || !g_tex[image].ready) continue;
             // The runtime leaves out sprites outside the window; the zoom
@@ -1571,7 +1605,7 @@ int main(int argc, char** argv) {
         }
 
         int slot = dkQueueAcquireImage(g_queue, g_swapchain);
-        dkCmdBufBindRenderTarget(g_cmdbuf, &g_fbView[slot], NULL);
+        dkCmdBufBindRenderTarget(g_cmdbuf, offscreen ? &g_screenView : &g_fbView[slot], NULL);
 
         dkCmdBufSetViewports(g_cmdbuf, 0, &viewport, 1);
         dkCmdBufSetScissors(g_cmdbuf, 0, &scissor, 1);
@@ -1601,6 +1635,14 @@ int main(int argc, char** argv) {
             while (j < drawn && g_quad_image[j] == g_quad_image[i] &&
                    g_quad_blend[j] == g_quad_blend[i] && g_quad_key[j] == g_quad_key[i])
                 j++;
+            if (g_quad_image[i] == SCREEN_SLOT) {
+                // The picture is ready: read it and draw on the display.
+                dkCmdBufBarrier(g_cmdbuf, DkBarrier_Fragments, DkInvalidateFlags_Image);
+                dkCmdBufBindRenderTarget(g_cmdbuf, &g_fbView[slot], NULL);
+                dkCmdBufSetScissors(g_cmdbuf, 0, &scissor, 1);
+                dkCmdBufClearColorFloat(g_cmdbuf, 0, DkColorMask_RGBA, 0.0f, 0.0f, 0.0f, 1.0f);
+                dkCmdBufSetScissors(g_cmdbuf, 0, &game_scissor, 1);
+            }
             dkCmdBufBindBlendState(g_cmdbuf, 0, &blends[g_quad_blend[i]]);
             dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 0,
                                 dkMakeTextureHandle(g_quad_image[i], zoom4 ? 1 : 0));
