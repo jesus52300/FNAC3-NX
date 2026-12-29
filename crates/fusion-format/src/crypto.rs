@@ -84,7 +84,6 @@ pub fn ksa(key: &[u8; 256]) -> [u8; 256] {
 
 /// A keystream that can be grown on demand and reused by every chunk.
 pub struct KeyStream {
-    table: [u8; 256],
     stream: Vec<u8>,
     state: [u8; 256],
     i: u8,
@@ -93,7 +92,7 @@ pub struct KeyStream {
 
 impl KeyStream {
     pub fn new(table: [u8; 256]) -> Self {
-        KeyStream { table, stream: Vec::new(), state: table, i: 0, j: 0 }
+        KeyStream { stream: Vec::new(), state: table, i: 0, j: 0 }
     }
 
     pub fn need(&mut self, n: usize) -> &[u8] {

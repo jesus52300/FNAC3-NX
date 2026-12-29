@@ -1071,7 +1071,7 @@ int main(int argc, char** argv) {
     consoleInit(NULL);
 #endif
     g_console_screen = true;
-    diagf("FNAC diag 1215b: main entered, argc %d", argc);
+    diagf("FNAC diag: main entered, argc %d", argc);
 #else
     // Diag mode needs only the SD card, so it comes first.
     {
@@ -1084,7 +1084,7 @@ int main(int argc, char** argv) {
         }
     }
 #endif
-    diagf("FNAC diag, build 12-15, argc %d", argc);
+    diagf("FNAC diag, argc %d", argc);
     diagf("argv0 %s", (argc > 0 && argv[0]) ? argv[0] : "(none)");
 
     Result fs_rc = fsInitialize();
@@ -1623,7 +1623,7 @@ int main(int argc, char** argv) {
         dkCmdBufBindVtxBufferState(g_cmdbuf, vtxbuf, 1);
         dkCmdBufBindVtxBuffer(g_cmdbuf, 0, g_vertexAddr, PROMPT_VERTICES * sizeof(Vtx));
         dkCmdBufBindImageDescriptorSet(g_cmdbuf, g_descAddr, MAX_IMAGES);
-                    dkCmdBufBindSamplerDescriptorSet(g_cmdbuf, g_samplerAddr, 2);
+        dkCmdBufBindSamplerDescriptorSet(g_cmdbuf, g_samplerAddr, 2);
 
         dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 0, dkMakeTextureHandle(WHITE_SLOT, 0));
         dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 1, dkMakeTextureHandle(WHITE_SLOT, 0));

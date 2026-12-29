@@ -378,35 +378,6 @@ impl GameBuilder {
         Ok(String::new())
     }
 
-    /// Read a nested chunk list inside an already-decoded payload.
-    fn nested_chunks(&mut self, payload: &[u8]) -> Vec<(i16, Vec<u8>)> {
-        let mut out = Vec::new();
-        let mut r = Reader::new(payload);
-        while r.remaining() >= 8 {
-            let id = match r.i16() {
-                Ok(v) => v,
-                Err(_) => break,
-            };
-            let flags = match r.i16() {
-                Ok(v) => v,
-                Err(_) => break,
-            };
-            let size = match r.i32() {
-                Ok(v) => v,
-                Err(_) => break,
-            };
-            if id == CHUNK_LAST || size < 0 || size as usize > r.remaining() {
-                break;
-            }
-            let raw = r.take(size as usize).unwrap_or(&[]).to_vec();
-            match self.decode(id, flags, &raw) {
-                Ok(d) => out.push((id, d)),
-                Err(e) => self.warn(format!("sub-chunk {}: {}", id, e)),
-            }
-        }
-        out
-    }
-
     fn handle_top_level(&mut self, id: i16, data: &[u8]) -> Result<()> {
         match id {
             CHUNK_APP_HEADER => self.read_app_header(data)?,

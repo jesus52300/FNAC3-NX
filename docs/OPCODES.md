@@ -7,7 +7,8 @@ Generated from the real v1.0.3 executable (Fusion build 287).
 The code is the list: the match arms of `eval_condition` and `do_action` in
 `crates/fusion-core/src/event.rs`. `python scripts/audit.py` compares them with
 the decompiled game and writes `work/audit.md`. As of build 1216q every
-condition and action that the game uses has code.
+condition and action that the game uses has code. That does not prove that each
+one matches the original.
 
 The tables below explain the common ones. They are not complete.
 
@@ -110,9 +111,9 @@ decrements it, and events 92/95 wait for `value 10 <= 0` before accepting
 Space. Treating Not Always as always true reset the delay every tick.
 
 `-1/-4` (Restrict actions for N ms) is the per-event throttle from Anaconda
-(`RestrictFor`). It is true the first time, and after that only when more
-than N ms have passed since its last trigger. The runtime keeps one last
-trigger time per event (`restrict_last`, cleared at frame start). The Night
+(`RestrictFor`). It is true the first time, and after that only when at
+least N ms have passed since its last trigger. The runtime keeps one last
+trigger time per event, cleared at frame start. The Night
 Intro (frame 5) jumps to Loading (frame 8) through such an event; without it
 the jump never ran and the intro stayed on its first part.
 
@@ -122,16 +123,11 @@ decompiler turns them into `Frame::groups` and tags each event with its group
 path. Group header flag bit 0 means "deactivated at start". The runtime keeps
 one active flag per group and skips events inside a deactivated group.
 
-Timer object: `-4/0` SetTimer sets the value the Timer conditions compare
-(`frame_time_ms - timer_base_ms`, reset to 0 at frame start). `-4/-1` greater,
-`-4/-2` less, `-4/-7` equals and `-4/-8` every use that value. A reset also
-clears the per-frame `timer_fired`/`timer_every` latches, so a threshold can
-fire again after the game restarts the timer (frame 6 needs this for event 12).
+Timer object: `-4/0` SetTimer sets the value that `-4/-1`, `-4/-2`, `-4/-7`,
+`-4/-8` and the named timers compare. It is 0 at frame start.
 
 Object parameters (parameter code 1) carry a flag in bit 15 for some tests
-(collision, draw order). `param_object` masks it off, so
-`IsCollision/IsOverlapping 2/-4`/`2/-14` and the draw-order actions resolve
-the right object.
+(collision, draw order). It marks a qualifier: a group of objects, not one.
 
 Collision `2/-14` / `2/-4` uses fine detection when an object's common
 preferences bit 10 (`FineCollisions`) is set. The decompiler packs a bit
@@ -162,7 +158,7 @@ index into the frame handle table (chunk 8747); the table value is the
 destination frame index. An expression parameter is a 1-based frame number.
 
 `type/num` is the pair Fusion stores for each condition and action. The
-counts order the work; the table above lists what the runtime already runs.
+counts below come from the game data.
 
 - 60 distinct conditions, 17684 uses
 - 111 distinct actions, 21317 uses

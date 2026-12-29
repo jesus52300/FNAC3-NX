@@ -1,6 +1,6 @@
 # TODO
 
-Open items for the Five Nights at Candy's 3 Switch recompilation. Newest and
+Open items for the Five Nights at Candy's 3 Switch port. Newest and
 most urgent first. Check an item off only when the fix is built and checked.
 See `PLAN.md` for the full plan and `JOURNEY.MD` for what each build changed.
 
@@ -10,6 +10,9 @@ All of these are visual only. None blocks the game.
 
 - [ ] **Frame 38 cross-fade.** It starts from black, not from the picture of
       the frame before.
+- [ ] **Night darkness.** The shade and the flashlight of frame 9 are merged
+      by code made for that one layer. Other layers with an ink effect would
+      not draw right; the game has none.
 - [ ] **Difference ink.** Drawn with the exclusion blend, which is close but
       not equal for mid tones.
 

@@ -2,7 +2,7 @@
 name = "fusion-core"
 version = "0.1.0"
 edition = "2021"
-description = "Clickteam Fusion 2.5 game data model and runtime core used by the FNAC 3 recompilation"
+description = "Clickteam Fusion 2.5 game data model and runtime core used by the FNAC 3 Switch port"
 license = "MIT"
 
 [dependencies]

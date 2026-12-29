@@ -1,8 +1,13 @@
-# Five Nights at Candy's 3 — Nintendo Switch recompilation
+# Five Nights at Candy's 3 — Nintendo Switch port
 
-This repository rebuilds the **game logic of Five Nights at Candy's 3**
-(Clickteam Fusion 2.5, build 287) from the user's own copy of the game, for the
-Nintendo Switch.
+This repository runs **Five Nights at Candy's 3** (Clickteam Fusion 2.5, build
+287) on the Nintendo Switch, from the user's own copy of the game.
+
+Despite the repository name, this is **not a static recompilation**: no machine
+code of the EXE is translated. It is an engine reimplementation, like ScummVM.
+The tools read the game's own frames, objects, events, images and sounds from
+the EXE, and a new Rust runtime runs those events in place of the Fusion
+runtime.
 
 It does not contain a single byte of the game. You must own
 `Five Nights at Candy's 3.exe` (v1.0.3). The tools read that file on your
@@ -18,8 +23,13 @@ machine and produce the data the NRO loads.
 
 The data side is complete: the port reads the real EXE, keeps the game's own
 frames, objects and events, and builds the Switch data files from your copy.
-The runtime runs the game's events from the Menu to the nights. It still needs
-a pass on real hardware and a comparison with the PC game.
+The runtime runs the game's events from the Menu to the nights.
+
+**It is not proven to match the PC game.** How each event type behaves comes
+from the game data and from open-source Fusion projects used as reference (no
+code is copied). No one has compared it side by side with the original yet, so
+timing, movement or AI can still be wrong. Known approximations are listed in
+[TODO.MD](TODO.MD).
 
 | Part | State |
 | --- | --- |
@@ -27,20 +37,21 @@ a pass on real hardware and a comparison with the PC game.
 | Objects, frames, instances, events | **Works.** 859 objects, 88 frames, 33,190 instances, 17,320 conditions and 20,953 actions. |
 | Images and sounds | **Works.** 3,270 images and 138 sounds are extracted. Colour-key transparency (magenta/green sprite backgrounds) is applied on decode. |
 | Image pack for the Switch | **Works.** BC1/BC3 `assets.fnac` (649 MB for this game); images used by the `PixelScrambleRev` shader are lossless RGBA8 so the shader subtraction is exact. |
-| Event VM | **Works.** Every condition and every action the game uses has code. Movement, Platform, Box2D rope, fine collision, Text Blitter, layers and the Ini save file included. |
+| Event VM | **Runs.** Every condition and every action the game uses has code; that does not prove that each one is exact. A few do nothing on purpose (vertical sync, window title, menu bar). Movement, Platform, Box2D rope, fine collision, Text Blitter, layers and the Ini save file included. |
 | deko3d renderer | **Works in Eden at 60 fps:** textures, layers, ink and layer effects, the shaders of the zoomed frames, night darkness and flashlight, fades. |
 | Menu, Dreamscape, Deepscape, Theater, minigames | **Run** headless and react to input. Several of them are viewed in Eden. |
 | Nights | **Run.** Idle headless runs of nights 1 and 2 reach 6 AM; nights 3 to 6 end in a jumpscare. Not compared side by side with the PC game. |
-| Audio | **Written.** `sounds.fnac` holds the 138 samples (20 MB). Each sound streams from its own Ogg decoder into a 48 kHz mixer with channels, volume, pan and frequency. Hardware check is open. |
+| Audio | **Written, not listened to.** `sounds.fnac` holds the 138 samples (20 MB). Each sound streams from its own Ogg decoder into a 48 kHz mixer with channels, volume, pan and frequency. Hardware check is open. |
 | Switch hardware | **Not tested** with the current engine. |
 
 ## Completion report
 
-**11 of 14 milestones complete (79%).** What is left is mostly comparison with
-the PC game and tests on a console.
+**10 of 14 milestones complete (71%).** This counts milestones, not how close
+the game is to the original. What is left is comparison with the PC game,
+listening to the sound and tests on a console.
 
 ```text
-█████████████████████████████████░░░░░░░░░  79%   (11 of 14 milestones)
+██████████████████████████████░░░░░░░░░░░░  71%   (10 of 14 milestones)
 ```
 
 | # | Milestone | State |
@@ -53,7 +64,7 @@ the PC game and tests on a console.
 | 6 | deko3d NRO in Eden, data error screen | ✅ done |
 | 7 | Full data audit and truthful gap report | ✅ done |
 | 8 | Counter digits and Text Blitter | ✅ done |
-| 9 | Audio: Ogg decode, mixer and sound actions | ✅ done (hardware check in 14) |
+| 9 | Audio: Ogg decode, mixer and sound actions | 🟨 written; not listened to |
 | 10 | Movement, Layer, Platform and Box2D objects | ✅ done |
 | 11 | `kcini` save file persistence | ✅ done |
 | 12 | Menu 1:1: text, pages, stars and effects | 🟨 runs; not compared with the PC game |
@@ -188,7 +199,8 @@ being guessed.
 
 - [PLAN.md](PLAN.md) — weighted near-future work.
 - [JOURNEY.MD](JOURNEY.MD) — full development log.
-- [docs/OPCODES.md](docs/OPCODES.md) — implemented event opcodes.
+- [TODO.MD](TODO.MD) — open bugs, approximations and checks.
+- [docs/OPCODES.md](docs/OPCODES.md) — event opcodes and how they work.
 
 ## Legal
 

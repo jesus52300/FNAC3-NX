@@ -1,6 +1,6 @@
 # Journey
 
-Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
+Progress log for the Five Nights at Candy's 3 Switch port. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`). Open items and open hardware checks are tracked
 in [TODO.MD](TODO.MD).
@@ -45,7 +45,7 @@ The pack format changed (`PACK_VERSION` 16), so **the NRO needs a new
 - **Not checked:** Switch hardware, how the sound is to the ear, and a side by
   side comparison with the PC game.
 - NRO title `FNAC3 1216q` (892,984 bytes, MD5
-  `4de5ffab9a57a52b02d8f2f8087cee26`); `game.fnac` 1,976,944 bytes, MD5
+  `bfdf99a179d93343544f9fe6a2284d87`); `game.fnac` 1,976,944 bytes, MD5
   `f43d1e2b7f1f55627d037460d871d5a3`; `assets.fnac` MD5
   `e358d9eb9c7fe0e420788e81c3ff0807`, not changed.
 
@@ -1470,11 +1470,8 @@ toolchain; it is **not** the game running.
   checks.
 - Two animation frame indices point past the image bank (the report counts
   them). The original runtime tolerates this; we need to confirm what it draws.
-- Box2D is used by at least one extension object. If gameplay depends on it,
-  a deterministic physics implementation is required for 1:1 logic.
-- The Fusion runtime's object-picking rules and timer semantics must match the
-  original. They are documented by the event programs, but must be implemented
-  carefully and tested.
+- The object-picking rules, timers and movements are written from the event
+  data and from reference projects. They are not compared with the PC game.
 
 ## Rules I followed
 
