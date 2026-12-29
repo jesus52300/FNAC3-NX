@@ -18,7 +18,8 @@ machine and produce the data the NRO loads.
 
 The data side is complete: the port reads the real EXE, keeps the game's own
 frames, objects and events, and builds the Switch data files from your copy.
-The runtime side is a working recompilation core, not a finished game.
+The runtime runs the game's events from the Menu to the nights. It still needs
+a pass on real hardware and a comparison with the PC game.
 
 | Part | State |
 | --- | --- |
@@ -26,20 +27,20 @@ The runtime side is a working recompilation core, not a finished game.
 | Objects, frames, instances, events | **Works.** 859 objects, 88 frames, 33,190 instances, 17,320 conditions and 20,953 actions. |
 | Images and sounds | **Works.** 3,270 images and 138 sounds are extracted. Colour-key transparency (magenta/green sprite backgrounds) is applied on decode. |
 | Image pack for the Switch | **Works.** BC1/BC3 `assets.fnac` (649 MB for this game); images used by the `PixelScrambleRev` shader are lossless RGBA8 so the shader subtraction is exact. |
-| Event VM | **Core works:** values, flags, groups, timers, Not Always run-once events, RestrictFor throttles, object picking, collisions, animation, mouse, object creation, counter digits and Text Blitter text. Missing opcodes are reported, never guessed. |
-| deko3d renderer | **Works in Eden:** textures, sprite culling and batching, layers, ink add/subtract, virtual mouse. The current runtime is not yet tested on hardware. |
-| Menu | **Partial.** Frame 4 loads, page creation, alpha and Text Blitter text run. Most other Text Blitter actions and the final layer effects are still missing. |
-| Audio | **Works in the NRO.** `sounds.fnac` holds the 138 samples (20 MB); the frontend decodes Ogg Vorbis and mixes to 48 kHz `audout` with channels, volume, pan and frequency. The mixer keeps its cursor across heavy frames and loops samples itself. Hardware check of the latest mixer is open. |
-| Full game | **No.** The main blockers are Text Blitter, movement/physics and the remaining extension opcodes. |
+| Event VM | **Works.** Every condition and every action the game uses has code, except `2/84` (replace colour, one use). Movement, Platform, Box2D rope, fine collision, Text Blitter, layers and the Ini save file included. |
+| deko3d renderer | **Works in Eden at 60 fps:** textures, layers, ink and layer effects, the shaders of the zoomed frames, night darkness and flashlight, fades. |
+| Menu, Dreamscape, Deepscape, Theater, minigames | **Run** headless and react to input. Several of them are viewed in Eden. |
+| Nights | **Run.** Idle headless runs of nights 1 and 2 reach 6 AM; nights 3 to 6 end in a jumpscare. Not compared side by side with the PC game. |
+| Audio | **Written.** `sounds.fnac` holds the 138 samples (20 MB). Each sound streams from its own Ogg decoder into a 48 kHz mixer with channels, volume, pan and frequency. Hardware check is open. |
+| Switch hardware | **Not tested** with the current engine. |
 
 ## Completion report
 
-**7 of 14 milestones complete (50%), and milestone 8 is in progress.** The
-first half is the data pipeline and the event engine. The second half is the
-game systems built on top of it.
+**11 of 14 milestones complete (79%).** What is left is mostly comparison with
+the PC game and tests on a console.
 
 ```text
-█████████████████████░░░░░░░░░░░░░░░░░░░░░  50%   (7 of 14 milestones)
+█████████████████████████████████░░░░░░░░░  79%   (11 of 14 milestones)
 ```
 
 | # | Milestone | State |
@@ -51,15 +52,15 @@ game systems built on top of it.
 | 5 | Event VM core: values, flags, groups, timers, picking, creation, mouse | ✅ done |
 | 6 | deko3d NRO in Eden, data error screen | ✅ done |
 | 7 | Full data audit and truthful gap report | ✅ done |
-| 8 | Counter digits and Text Blitter | 🟨 partial: counter digits and text draw; text actions `33/80`, `33/129`, `33/66`, `33/111` and generic `33/24`..`33/27` run; animation actions `33/130`..`33/132` open |
-| 9 | Audio: OGG decode, mixer and sound actions | 🟨 partial: `sounds.fnac` and sample state done, no Ogg decoder or `audout` yet |
-| 10 | Movement, Layer, Platform and Box2D objects | 🟨 partial: generic Counter/Text Blitter actions and Layer `32/95` sort by Y done; movement, Platform and Box2D open |
+| 8 | Counter digits and Text Blitter | ✅ done |
+| 9 | Audio: Ogg decode, mixer and sound actions | ✅ done (hardware check in 14) |
+| 10 | Movement, Layer, Platform and Box2D objects | ✅ done |
 | 11 | `kcini` save file persistence | ✅ done |
-| 12 | Menu 1:1: text, pages, stars and effects | 🟨 partial |
-| 13 | Night gameplay 1:1: cameras, doors, power, scares | 🟨 partial |
+| 12 | Menu 1:1: text, pages, stars and effects | 🟨 runs; not compared with the PC game |
+| 13 | Night gameplay 1:1: cameras, doors, power, scares | 🟨 runs; not compared with the PC game |
 | 14 | Current runtime on real Switch hardware | 🔲 not started |
 
-The next work is weighted in [PLAN.md](PLAN.md). The full history and every
+The next work is in [PLAN.md](PLAN.md). The full history and every
 measured result are in [JOURNEY.MD](JOURNEY.MD).
 
 ## Requirements
@@ -121,6 +122,20 @@ The NRO checks the pack version before it loads the game. If `game.fnac` is
 old or missing, it shows the pack number and asks for the matching file. Use
 the same build for `fnac3recomp.nro`, `game.fnac` and `assets.fnac`.
 
+## Headless runs
+
+The PC tool can run the same engine without a Switch or an emulator:
+
+```sh
+cargo run --release -p fnac-decompile -- work/game.fnac --run 600 \
+  --start-frame 4 --shot 300,600 --assets work/assets.fnac \
+  --shot-dir work/shots --input script.txt
+```
+
+It writes PNG shots and reports the sounds that play and every opcode without
+code. A line of the input script is `<tick> key <vk> [hold]`, `<tick> move x y`,
+`<tick> click x y`, `<tick> global i v` or `<tick> frame n`.
+
 ## Controls
 
 | Switch | Game |
@@ -129,7 +144,7 @@ the same build for `fnac3recomp.nro`, `game.fnac` and `assets.fnac`.
 | A | left click / Enter / Space (confirm dialogue and Yes/No choices) |
 | B | unused (does not quit the NRO) |
 | X | Space / continue dialogue / interact |
-| Y | Z |
+| Y | unused |
 | L (hold) | Shift / run in Deepscape |
 | R (hold) | Backspace |
 | - | on-screen keyboard |
@@ -137,12 +152,12 @@ the same build for `fnac3recomp.nro`, `game.fnac` and `assets.fnac`.
 
 Small controller prompt icons are drawn in game: an `A` icon right of each
 visible menu button, and a small bottom-right legend that follows the current
-context (dialogue shows `X Continue`, Dreamscape shows `stick Move` and
-`X Interact`, Deepscape shows `stick Move`, `X Interact`, `L Run` and
+context (dialogue shows `A Continue`, Dreamscape shows `stick Move` and
+`A Interact`, Deepscape shows `stick Move`, `A Interact`, `L Run` and
 `+ Exit`). The legend shows `Continue` only while a Text Blitter is on screen.
 The icons are from the Switch prompt pack and live in
 `nro/source/prompts_data.h` (generated by `scripts/gen-prompts.py`). The
-yellow virtual cursor is drawn on the Menu only.
+virtual cursor shows only where the game shows the mouse pointer.
 
 The Settings panel has a `PROMPTS:` label in the left settings column and an
 `ON`/`OFF` button in the button column below the settings buttons. Press A or

@@ -5,6 +5,47 @@ entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`). Open items and open hardware checks are tracked
 in [TODO.MD](TODO.MD).
 
+## 2026-12-29 — New event engine, headless renderer, nights (build 1216q)
+
+The event engine, the renderer and the sound are rewritten from the game data.
+The pack format changed (`PACK_VERSION` 16), so **the NRO needs a new
+`game.fnac`**. `assets.fnac` and `sounds.fnac` stay the same.
+
+- **Engine.** `fusion-core` is split into events, values, movement, collision,
+  animation, sound, Ini and draw modules. Every condition of the game has
+  code, and every action except `2/84` (replace colour, one use). Movement,
+  Platform, Box2D rope, fine collision, qualifiers, loops, layers, fades and
+  mouse conditions run now.
+- **Headless runs.** `fnac-decompile game.fnac --run N` can start any frame,
+  read an input script, save PNG shots of the software render and load and
+  save the Ini file. This finds most bugs without a console.
+- **Loud loop after Deepscape.** Sounds stop on a frame change, as the
+  application option of the game says. After frame 23 to 22 only "Dream Theme"
+  plays.
+- **Deepscape dialogue.** The box and the text are on screen (HUD layer that
+  does not scroll).
+- **Rock at half width, broken "12 AM" text.** deko3d picks a taller tile for
+  the small BC textures than our upload used. The image now sets
+  `DkImageFlags_CustomTileSize`.
+- **Soft pixels in the zoomed frames.** The second sampler was written at a
+  64-byte step; the hardware reads 32.
+- **White fog in the nights.** Layer 2 of frame 9 has a subtract effect on
+  the whole layer. It was ignored. The flashlight now cuts through it.
+- **Sound.** Each playing sound has its own Ogg decoder and streams, so no
+  sample is fully decoded in memory first.
+- **Checks.** Unit tests: 9 in `fusion-core`, 2 in `fusion-format`. All 68
+  frames run 600 ticks headless with no crash and no missing opcode.
+  Scripted headless: Menu, New Game, intro, Dreamscape 1, bed, night, save;
+  nights 1 and 2 idle reach 6 AM, nights 3 to 6 idle end in Game Over. Eden:
+  frames 4, 9, 17, 22, 23 and 24 viewed at 60 fps; A starts a new game, stick
+  and D-pad walk in Dreamscape.
+- **Not checked:** Switch hardware, how the sound is to the ear, and a side by
+  side comparison with the PC game.
+- NRO title `FNAC3 1216q` (888,888 bytes, MD5
+  `393b977e9ee6bcb71817270d59bfb72d`); `game.fnac` 1,976,944 bytes, MD5
+  `f43d1e2b7f1f55627d037460d871d5a3`; `assets.fnac` MD5
+  `e358d9eb9c7fe0e420788e81c3ff0807`, not changed.
+
 ## 2026-12-24 — Night 1 loads: RestrictFor condition (build 1216p)
 
 Fix after the 1216o hardware report (the first night did not load after the

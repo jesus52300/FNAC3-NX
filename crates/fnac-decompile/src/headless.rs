@@ -128,9 +128,10 @@ pub fn run(game: &Game, opts: &Options) -> Result<(), String> {
                 Input::Shot => shot = true,
             }
         }
+        let jump = rt.jump.is_some();
         rt.tick();
         done += 1;
-        if rt.loop_count == 1 {
+        if jump {
             println!("tick {}: jump to frame {} ({})", done, rt.frame_index, rt.frame().name);
         }
         if shot {

@@ -4,6 +4,16 @@ Generated from the real v1.0.3 executable (Fusion build 287).
 
 ## Implemented in the runtime
 
+The code is the list: the match arms of `eval_condition` and `do_action` in
+`crates/fusion-core/src/event.rs`. `python scripts/audit.py` compares them with
+the decompiled game and writes `work/audit.md`. As of build 1216q:
+
+- conditions of the game without code: none
+- actions of the game without code: `2/84` (replace colour, one use: frame 17,
+  event 265)
+
+The tables below explain the common ones. They are not complete.
+
 Comparison codes used by every `compare` parameter:
 
 | code | meaning |
@@ -32,7 +42,7 @@ Conditions:
 | `-1/-14` | menu option selected (always false: no menu bar on Switch) |
 | `-6/-1` | key pressed |
 | `-6/-2` | key held |
-| `-6/-4`, `-6/-7`, `-6/-9` | mouse over object, mouse click, any key (always false) |
+| `-6/-4`, `-6/-7`, `-6/-9` | mouse over object, mouse click on object, any key |
 | `-4/-1` | timer is greater than N ms |
 | `-4/-2` | timer is less than N ms |
 | `-4/-7` | timer equals N ms |
@@ -144,12 +154,6 @@ value). Every `34/86` and `34/80` use in the game passes `fivecandys3`. On the
 Switch the frontend loads `fivecandys3.ini` from next to `game.fnac` before the
 first tick and saves it through a temporary file and rename when a value
 changes or on exit.
-
-Still missing and reported at run time: background collision `2/-13`, compare
-alterable string `2/-43`, movement and speed
-actions (`2/4`, `2/5`, `2/6`, `2/9`, `2/19`, `2/88`, `2/14`), the Text Blitter
-animation actions `33/130`..`33/132`, the music and pause sound actions and the
-Box2D/Platform extensions.
 
 Generic object actions below 80 apply to every object type. The game uses
 `24` destroy, `26` hide, `27` show and `60` move in front on Counter and Text

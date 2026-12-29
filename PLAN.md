@@ -1,6 +1,6 @@
 # Near-future plan
 
-Updated 2026-12-13. This is the working order for the next changes. It is based
+Updated 2026-12-29. This is the working order for the next changes. It is based
 on the measured opcode counts in `work/audit.md`, not on guesses.
 
 ## Rule
@@ -9,38 +9,25 @@ The game's own data decides what to build. Every feature must come from an
 opcode, an object type or a frame that the real EXE uses. Do not add art or
 logic from a video or a screenshot.
 
-## Weighted order
+## Order
 
-Impact is how much the feature changes the playable result. Effort is the work
-and risk. A high impact with a low effort goes first.
+Text, sound, the save file, movement, Platform and Box2D are done. Only one
+action (`2/84`) has no code. What is left is mostly checks:
 
-| Rank | Work | Impact | Effort | Main reason |
-|---:|---|---:|---:|---|
-| 1 | Counter digits, then Text Blitter | 5 | 4 | The menu and all dialogue are text. `33/80` has 615 uses, `33/3` 500 and `33/66` 391. Counters add 69 more objects. |
-| 2 | Audio: OGG decode, mixer, channels (decode, mixer and channels are written; the hardware check is open) | 4 | 5 | The Theater Intro has no exit without sound. The nights also lose their timing and scares. |
-| 3 | `kcini` save file persistence | 3 | 2 | Menu routes and unlocks already read values in memory. They are lost on exit. |
-| 4 | Movement, Layer, Platform and Box2D | 3 | 4 | Needed by the night frames and minigames. Smaller reach than text or audio. |
-| 5 | Night parity pass | 5 | 5 | Do this after text, audio and movement. Compare every night frame at fixed ticks. |
-| 6 | Real-hardware pass | 4 | 2 | Do this after the Menu is readable. Check 60 fps, memory, controls and clean exit. |
+1. **Real-hardware pass.** Run build 1216q on a console: 60 fps, memory,
+   sound, controls and clean exit. The list is in `TODO.MD`.
+2. **Night parity pass.** Compare each night with the PC game at fixed times:
+   cameras, doors, power and scares.
+3. **Visual gaps.** `2/84`, `GrainPS2`, `DirBlur`, the frame 38 cross-fade and
+   the exact difference blend.
 
-### Why this order
+## Latest fixes (2026-12-29, build 1216q)
 
-- **Text first.** The menu already loads the right pages, faces and layers. It
-  is unreadable because the text layer is missing. Counter digits are the
-  smallest part and remove the visible debug glitch. Text Blitter then covers
-  the menu, dialogue and HUD.
-- **Audio second.** It does not block the Menu, but it blocks the normal game
-  route after the Theater Intro. It is the largest single engine task.
-- **Save third.** It is small, and the in-memory `kcini` values already drive
-  the menu conditions. Persistence makes progress and unlocks real.
-- **Movement fourth.** Most of the night is point-and-click, so this is less
-  urgent than text or sound. It is still required for 1:1 frames.
-- **Night parity fifth.** It depends on the systems above. A pass now would
-  measure the same gaps again.
-- **Hardware sixth.** A readable Menu is the first useful hardware test. The
-  old preview NRO already proved the toolchain and image path.
+- New event engine, headless renderer, layer effects, streamed sound and the
+  texture fixes. See `JOURNEY.MD` for the list and the checks.
+- `game.fnac` has pack version 16. The NRO refuses an older file.
 
-## Latest fixes (2026-12-24, build 1216p)
+## Fixes in build 1216p
 
 - **Night 1 stuck on Loading (root cause).** Condition `-1/-4` (Restrict
   actions for N ms, Anaconda `RestrictFor`) was missing. It fires once, then

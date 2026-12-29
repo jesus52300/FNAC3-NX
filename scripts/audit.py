@@ -28,32 +28,18 @@ OBJECT_TYPES = {
 
 
 def read_implemented(path: Path) -> dict:
+    """The opcodes in the match arms of eval_condition and do_action."""
     text = path.read_text(encoding="utf-8")
     out = {}
-    for name in ("CONDITIONS", "ACTIONS", "EXPRESSIONS"):
-        match = re.search(
-            r"pub const IMPLEMENTED_" + name + r":\s*&\[\(i16,\s*i16\)\]\s*=\s*&\[(.*?)\];",
-            text,
-            re.S,
-        )
-        pairs = set()
-        if match:
-            for a, b in re.findall(r"\(\s*(-?\d+)\s*,\s*(-?\d+)\s*\)", match.group(1)):
-                pairs.add((int(a), int(b)))
-        out[name] = pairs
-    # The constant lists are not complete. The real dispatch lives in the
-    # match arms of eval_condition/do_action, so add every pair found there.
-    for name, marker in (("CONDITIONS", "fn eval_condition(&"), ("ACTIONS", "fn do_action(&")):
-        start = text.find(marker)
-        if start < 0:
-            continue
-        end = text.find("\n    fn ", start + len(marker))
-        if end < 0:
-            end = len(text)
-        for a, b in re.findall(r"\(\s*(-?\d+)\s*,\s*(-?\d+)\s*\)", text[start:end]):
-            out[name].add((int(a), int(b)))
-    # Create Object is handled in its own match arm, not in the declared list.
-    out["ACTIONS"].add((-5, 0))
+    for name, marker in (("CONDITIONS", "fn eval_condition("), ("ACTIONS", "fn do_action(")):
+        start = text.index(marker)
+        body = text[start:text.index("\n    }\n", start)]
+        out[name] = {
+            (int(a), int(b))
+            for a, b in re.findall(r"\(\s*(-?\d+)\s*,\s*(-?\d+)\s*\)", body)
+        }
+    # The OR markers split an event before its conditions are tested.
+    out["CONDITIONS"] |= {(-1, -24), (-1, -25)}
     return out
 
 
@@ -165,11 +151,9 @@ def main():
     for row in frame_rows:
         lines.append(f"| {row[0]} | {row[1]} | {row[2]}x{row[3]} | {row[4]} | {row[5]} | {row[6]} |")
     lines.append("")
-    lines.append("## Opcodes used but not declared implemented")
+    lines.append("## Opcodes used but not implemented")
     lines.append("")
-    lines.append("These counts come from the opcode tables in `event.rs`. A separate")
-    lines.append("match arm can still implement an opcode, so check the code before")
-    lines.append("you change it.")
+    lines.append("Found by reading the match arms in `event.rs`.")
     lines.append("")
     lines.append("### Conditions")
     lines.append("")
