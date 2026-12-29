@@ -2,7 +2,7 @@
 name = "fusion-format"
 version = "0.1.0"
 edition = "2021"
-description = "Clean-room reader for Clickteam Fusion 2.5 executables"
+description = "Reader for Clickteam Fusion 2.5 executables"
 license = "MIT"
 
 [dependencies]

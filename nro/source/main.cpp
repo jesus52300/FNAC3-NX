@@ -429,7 +429,7 @@ static void diagf(const char* fmt, ...) {
 
 static void fail(const char* line1, const char* line2) {
     consoleInit(NULL);
-    printf("FNAC 3 recomp\n\n%s\n%s\n\nPress + to exit.\n", line1, line2 ? line2 : "");
+    printf("FNAC 3 Switch port\n\n%s\n%s\n\nPress + to exit.\n", line1, line2 ? line2 : "");
     consoleUpdate(NULL);
     PadState pad;
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);

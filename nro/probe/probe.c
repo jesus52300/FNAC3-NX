@@ -1,4 +1,4 @@
-// FNAC 3 recomp — environment probe, part 2.
+// FNAC 3 port — environment probe, part 2.
 //
 // Part 1 said: applet type 0 (Application), sdmc works, game.fnac reads, and
 // the process reports 3189 MB total with 3185 MB used (about 4 MB free).

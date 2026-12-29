@@ -45,7 +45,7 @@ The pack format changed (`PACK_VERSION` 16), so **the NRO needs a new
 - **Not checked:** Switch hardware, how the sound is to the ear, and a side by
   side comparison with the PC game.
 - NRO title `FNAC3 1216q` (892,984 bytes, MD5
-  `bfdf99a179d93343544f9fe6a2284d87`); `game.fnac` 1,976,944 bytes, MD5
+  `7e8bbe5c2a5a268cef95d845ae65a053`); `game.fnac` 1,976,944 bytes, MD5
   `f43d1e2b7f1f55627d037460d871d5a3`; `assets.fnac` MD5
   `e358d9eb9c7fe0e420788e81c3ff0807`, not changed.
 

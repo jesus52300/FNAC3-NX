@@ -1,5 +1,5 @@
 #---------------------------------------------------------------------------------
-# FNAC 3 recomp — Nintendo Switch NRO
+# FNAC 3 port — Nintendo Switch NRO
 #
 # Single-pass build (no recursive make) so that a project path with spaces
 # works on Windows, Linux and macOS. Link the Rust runtime (RUSTLIB, built by
