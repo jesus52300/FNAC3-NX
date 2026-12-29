@@ -51,7 +51,6 @@
 // The Switch button prompt atlas sits in its own descriptor slot.
 #define PROMPT_SLOT (WHITE_SLOT - 1)
 #define PROMPT_VERTICES (MAX_SPRITES * 6 + 8192)
-#define SAMPLER_STRIDE 64
 // Prompt toggle row, in frame 4 coordinates below Settings Button 2.
 #define TOGGLE_X 1728.0f
 #define TOGGLE_Y 528.0f
@@ -591,6 +590,14 @@ static bool upload_texture(uint32_t index) {
         lm.pitchStride = (uint32_t)e.width * 4;
     } else {
         lm.format = e.format == 0 ? DkImageFormat_RGBA_BC1 : DkImageFormat_RGBA_BC3;
+        // The smallest tile that holds the image: 8 rows of blocks per GOB.
+        // deko3d picks a taller one for flat images. The sampler shrinks that
+        // again but the copy does not, so every second column of 16 pixels got
+        // lost: the rock of the Deepscape had half its width.
+        int tile = DkTileSize_OneGob;
+        while (tile < DkTileSize_SixteenGobs && (uint32_t)(8 << tile) < e.height / 4u) tile++;
+        lm.flags = DkImageFlags_CustomTileSize;
+        lm.tileSize = (DkTileSize)tile;
     }
     lm.dimensions[0] = e.width;
     lm.dimensions[1] = e.height;
@@ -869,9 +876,8 @@ static void graphics_init(void) {
     nearest.wrapMode[2] = DkWrapMode_ClampToEdge;
     DkSamplerDescriptor sd2;
     dkSamplerDescriptorInitialize(&sd2, &nearest);
-    static_assert(sizeof(DkSamplerDescriptor) <= SAMPLER_STRIDE, "sampler stride");
     memcpy((void*)((uintptr_t)dkMemBlockGetCpuAddr(g_dataMem) + (g_samplerAddr - base) +
-                   SAMPLER_STRIDE),
+                   sizeof(sd)),
            &sd2, sizeof(sd2));
 
     DkQueueMaker qm;
@@ -1605,10 +1611,11 @@ int main(int argc, char** argv) {
             i = j;
         }
         if (grid_start >= 0) {
-            // Subtract the scanline grid from the zoomed scene.
+            // Subtract the scanline grid from the zoomed scene. It is not
+            // enlarged, so it needs the linear sampler.
             dkCmdBufBindBlendState(g_cmdbuf, 0, &blends[BLEND_GRID]);
             dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 0,
-                                dkMakeTextureHandle((uint32_t)grid_image, 1));
+                                dkMakeTextureHandle((uint32_t)grid_image, 0));
             dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 1,
                                 dkMakeTextureHandle(WHITE_SLOT, 1));
             dkCmdBufDraw(g_cmdbuf, DkPrimitive_Triangles, 6, 1, (uint32_t)grid_start, 0);
