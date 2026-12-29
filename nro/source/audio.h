@@ -9,16 +9,18 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// One playing sound, filled by the Rust runtime.
+// One playing sound, filled by the Rust runtime (crates/fnac-runtime).
 struct FnacSound {
+    uint32_t id;  // different for every play
     uint32_t handle;
-    int32_t slot;
     int32_t volume;
     int32_t pan;
     int32_t frequency;
+    int32_t looping;
+    uint32_t seeks;  // changes when the events move the play head
     float position_ms;
-    float duration_ms;
 };
+static_assert(sizeof(FnacSound) == 32, "FnacSound layout matches Rust");
 
 extern "C" {
 // Rust side (crates/fnac-runtime). Returns the number written.

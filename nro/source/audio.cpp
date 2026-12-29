@@ -1,16 +1,15 @@
 // Sound output for the Nintendo Switch frontend.
 //
-// See audio.h. The Rust runtime keeps the play state (channel, volume, pan,
-// frequency, position); this file turns that state into speaker samples:
+// See audio.h. The Rust runtime keeps the play state (volume, pan, frequency,
+// position); this file turns that state into speaker samples:
 //
 //   sounds.fnac (Ogg Vorbis) -> stb_vorbis -> 48 kHz stereo s16 -> audout
 //
-// Decoding happens on the mixer thread, once per sample, and the result stays
-// in a small cache. The mixer holds a copy of the runtime's sound list, so the
-// event thread never sees a lock.
+// Every playing sound has its own decoder and the mixer thread decodes only
+// what the next output buffer needs. A long song then starts at once and never
+// sits in memory as plain samples.
 
 #include <malloc.h>
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,8 +24,8 @@
 #define OUT_RATE 48000
 #define OUT_FRAMES 1024              // 1024 stereo frames = 4096 bytes = 0x1000
 #define NUM_BUFFERS 6
-#define MAX_ACTIVE 64
-#define MAX_DECODED 6                // cached decoded samples
+#define MAX_VOICES 48                // channels of the Rust runtime
+#define CHUNK_FRAMES 512             // decoded at once per voice
 #define SOUND_MAGIC "FNACSND1"
 
 struct BankEntry {
@@ -35,31 +34,26 @@ struct BankEntry {
     uint32_t size;
 };
 
-struct Decoded {
+struct Voice {
     bool used;
-    uint32_t handle;
-    int16_t* pcm;
-    uint32_t frames;
-    int rate;
-    int channels;
+    FnacSound state;
+    stb_vorbis* decoder;  // NULL when the sample is broken
+    int rate;             // of the sample
+    int16_t chunk[CHUNK_FRAMES * 2];
+    int chunk_frames, chunk_pos;
+    // The output lies between these two sample frames.
+    float from[2], to[2];
+    double between;
 };
 
 static uint8_t* g_bank;
 static BankEntry* g_entries;
 static uint32_t g_entry_count;
 
-static Decoded g_decoded[MAX_DECODED];
-
 static Mutex g_lock;
-static FnacSound g_active[MAX_ACTIVE];
-static size_t g_active_count;
-// Where the mixer is in each playing sample, in sample frames. It moves at the
-// sample rate, not at the event timer's rate, so a block never restarts mid
-// sound. audio_update() keeps it when the same play is still running.
-static double g_cursor[MAX_ACTIVE];
-// Runtime play position of each active sound at the last audio_update(), in
-// milliseconds. Used to tell an ordinary advance from a seek or loop wrap.
-static double g_last_pos[MAX_ACTIVE];
+// The main thread adds and removes voices, the mixer thread plays them. Both
+// hold g_lock for it.
+static Voice g_voices[MAX_VOICES];
 
 static AudioOutBuffer g_buffers[NUM_BUFFERS];
 static int16_t* g_pcm[NUM_BUFFERS];
@@ -85,119 +79,47 @@ static const BankEntry* find_entry(uint32_t handle) {
     return NULL;
 }
 
-// The copy of a sample already in the cache, or NULL. The mixer thread calls
-// this with g_lock held. It never decodes: a decode can last longer than one
-// output buffer, and that gap is heard as crackle.
-static const Decoded* decoded_lookup(uint32_t handle) {
-    for (int i = 0; i < MAX_DECODED; i++) {
-        if (g_decoded[i].used && g_decoded[i].handle == handle) return &g_decoded[i];
-    }
-    return NULL;
-}
-
-// Decode a sample into the cache unless it is there. Main thread only, from
-// audio_update(). `stb_vorbis` allocates the PCM with malloc; the cache owns it
-// until it is evicted. A sample that is playing now is never evicted.
-static void prepare_sample(uint32_t handle) {
-    mutexLock(&g_lock);
-    if (decoded_lookup(handle)) {
-        mutexUnlock(&g_lock);
-        return;
-    }
-    const BankEntry* entry = find_entry(handle);
-    if (!entry) {
-        mutexUnlock(&g_lock);
-        return;
-    }
-    int slot = -1;
-    for (int i = 0; i < MAX_DECODED && slot < 0; i++) {
-        if (!g_decoded[i].used) slot = i;
-    }
-    for (int i = 0; i < MAX_DECODED && slot < 0; i++) {
-        bool playing = false;
-        for (size_t k = 0; k < g_active_count; k++) {
-            if (g_decoded[i].handle == g_active[k].handle) {
-                playing = true;
-                break;
-            }
+// Next sample frame of a voice, silence after the end.
+static void next_frame(Voice& v, float out[2]) {
+    out[0] = out[1] = 0.0f;
+    if (!v.decoder) return;
+    if (v.chunk_pos == v.chunk_frames) {
+        v.chunk_pos = 0;
+        v.chunk_frames = stb_vorbis_get_samples_short_interleaved(v.decoder, 2, v.chunk,
+                                                                  CHUNK_FRAMES * 2);
+        if (v.chunk_frames == 0 && v.state.looping) {
+            stb_vorbis_seek_start(v.decoder);
+            v.chunk_frames = stb_vorbis_get_samples_short_interleaved(v.decoder, 2, v.chunk,
+                                                                      CHUNK_FRAMES * 2);
         }
-        if (!playing) slot = i;
+        if (v.chunk_frames == 0) return;
     }
-    if (slot < 0) slot = 0;
-    // Hide the slot while it decodes, so the mixer cannot read a half entry.
-    g_decoded[slot].used = false;
-    if (g_decoded[slot].pcm) {
-        free(g_decoded[slot].pcm);
-        g_decoded[slot].pcm = NULL;
-    }
-    mutexUnlock(&g_lock);
-
-    int channels = 0, rate = 0;
-    short* pcm = NULL;
-    int frames = stb_vorbis_decode_memory(entry->data, (int)entry->size, &channels, &rate, &pcm);
-
-    mutexLock(&g_lock);
-    if (frames <= 0 || !pcm) {
-        if (pcm) free(pcm);
-        g_decoded[slot].pcm = NULL;
-        g_decoded[slot].frames = 0;
-    } else {
-        g_decoded[slot].used = true;
-        g_decoded[slot].handle = handle;
-        g_decoded[slot].pcm = (int16_t*)pcm;
-        g_decoded[slot].frames = (uint32_t)frames;
-        g_decoded[slot].rate = rate;
-        g_decoded[slot].channels = channels;
-    }
-    mutexUnlock(&g_lock);
+    out[0] = (float)v.chunk[v.chunk_pos * 2] / 32768.0f;
+    out[1] = (float)v.chunk[v.chunk_pos * 2 + 1] / 32768.0f;
+    v.chunk_pos++;
 }
 
 // Mix every playing sound into `out`, `frames` stereo frames.
 static void mix_block(int16_t* out, int frames) {
     memset(g_mix, 0, sizeof(float) * 2 * (size_t)frames);
-    for (size_t k = 0; k < g_active_count; k++) {
-        const FnacSound& s = g_active[k];
-        if (s.volume <= 0) continue;
-        const Decoded* d = decoded_lookup(s.handle);
-        if (!d || d->frames < 2) continue;
-
+    for (Voice& v : g_voices) {
+        if (!v.used || !v.decoder) continue;
+        const FnacSound& s = v.state;
         // Play rate: the sample's own rate, or the frequency the events set.
-        double step = (s.frequency > 0 ? (double)s.frequency : (double)d->rate) / (double)OUT_RATE;
-        double pos = g_cursor[k];
-        if (pos < 0) pos = 0;
-
+        double step = (double)(s.frequency > 0 ? s.frequency : v.rate) / OUT_RATE;
         float volume = (float)s.volume / 100.0f;
-        if (volume > 1.0f) volume = 1.0f;
-        int pan = s.pan;
-        if (pan < -100) pan = -100;
-        if (pan > 100) pan = 100;
-        float left = volume * (pan > 0 ? (100 - pan) / 100.0f : 1.0f);
-        float right = volume * (pan < 0 ? (100 + pan) / 100.0f : 1.0f);
-        int ch = d->channels < 1 ? 1 : d->channels;
-
+        float left = volume * (s.pan > 0 ? (100 - s.pan) / 100.0f : 1.0f);
+        float right = volume * (s.pan < 0 ? (100 + s.pan) / 100.0f : 1.0f);
         for (int i = 0; i < frames; i++) {
-            // A looping sample wraps on its own, so the music stays
-            // continuous even when the event clock runs slower than sound.
-            while (pos >= (double)d->frames) pos -= (double)d->frames;
-            if (pos < 0) pos = 0;
-            uint32_t i0 = (uint32_t)pos;
-            uint32_t i1 = i0 + 1;
-            if (i1 >= d->frames) i1 = 0;
-            float f = (float)(pos - (double)i0);
-            float l0 = (float)d->pcm[i0 * ch] / 32768.0f;
-            float l1 = (float)d->pcm[i1 * ch] / 32768.0f;
-            float r0 = l0, r1 = l1;
-            if (ch > 1) {
-                r0 = (float)d->pcm[i0 * ch + 1] / 32768.0f;
-                r1 = (float)d->pcm[i1 * ch + 1] / 32768.0f;
+            for (; v.between >= 1.0; v.between -= 1.0) {
+                memcpy(v.from, v.to, sizeof(v.from));
+                next_frame(v, v.to);
             }
-            float l = l0 + (l1 - l0) * f;
-            float r = r0 + (r1 - r0) * f;
-            g_mix[i * 2] += l * left;
-            g_mix[i * 2 + 1] += r * right;
-            pos += step;
+            float t = (float)v.between;
+            g_mix[i * 2] += (v.from[0] + (v.to[0] - v.from[0]) * t) * left;
+            g_mix[i * 2 + 1] += (v.from[1] + (v.to[1] - v.from[1]) * t) * right;
+            v.between += step;
         }
-        g_cursor[k] = pos;
     }
     // Clamp instead of wrapping, so a loud mix distorts but does not crackle.
     for (int i = 0; i < frames * 2; i++) {
@@ -310,8 +232,8 @@ bool audio_init(const char* sounds_path) {
 
     g_running = true;
     // Above the main thread: a texture upload must not make the mixer miss a
-    // buffer.
-    if (R_FAILED(threadCreate(&g_thread, mixer_thread, NULL, NULL, 0x8000, 0x24, -2))) {
+    // buffer. stb_vorbis decodes with large arrays on the stack.
+    if (R_FAILED(threadCreate(&g_thread, mixer_thread, NULL, NULL, 0x20000, 0x24, -2))) {
         g_running = false;
         return false;
     }
@@ -323,48 +245,61 @@ bool audio_init(const char* sounds_path) {
     return true;
 }
 
+static Voice* find_voice(uint32_t id) {
+    for (Voice& v : g_voices) {
+        if (v.used && v.state.id == id) return &v;
+    }
+    return NULL;
+}
+
 void audio_update(void) {
     if (!g_started) return;
-    FnacSound tmp[MAX_ACTIVE];
-    size_t n = fnac_sounds(tmp, MAX_ACTIVE);
-    if (n > (size_t)MAX_ACTIVE) n = MAX_ACTIVE;
-    // Decode here, on the main thread, so the mixer only ever copies samples.
-    for (size_t i = 0; i < n; i++) prepare_sample(tmp[i].handle);
+    FnacSound now[MAX_VOICES];
+    size_t n = fnac_sounds(now, MAX_VOICES);
 
-    double next[MAX_ACTIVE];
-    bool taken[MAX_ACTIVE];
-    for (int i = 0; i < MAX_ACTIVE; i++) taken[i] = false;
+    // Open and close the decoders outside the lock.
+    stb_vorbis* opened[MAX_VOICES] = {};
+    stb_vorbis* closed[MAX_VOICES] = {};
+    for (size_t i = 0; i < n; i++) {
+        if (find_voice(now[i].id)) continue;
+        const BankEntry* entry = find_entry(now[i].handle);
+        if (entry) opened[i] = stb_vorbis_open_memory(entry->data, (int)entry->size, NULL, NULL);
+    }
 
     mutexLock(&g_lock);
-    for (size_t i = 0; i < n; i++) {
-        const Decoded* d = decoded_lookup(tmp[i].handle);
-        double rate = (d && d->rate > 0) ? (double)d->rate : (double)OUT_RATE;
-        double start = (double)tmp[i].position_ms * rate / 1000.0;
-        next[i] = start;
-        for (size_t k = 0; k < g_active_count; k++) {
-            if (taken[k]) continue;
-            if (g_active[k].handle != tmp[i].handle || g_active[k].slot != tmp[i].slot) continue;
-            taken[k] = true;
-            // Keep the mixer's own read point for the same play. The event
-            // clock ticks in 1/60 s steps while audout consumes real 48 kHz
-            // blocks; on a heavy frame the event clock falls behind, and
-            // taking its position every block would jump the music backwards
-            // (heard as crackle). Only a real seek or loop wrap moves it.
-            double delta = (double)tmp[i].position_ms - g_last_pos[k];
-            bool wrapped = tmp[i].position_ms < 100.0f &&
-                           g_last_pos[k] > (double)tmp[i].duration_ms * 0.5;
-            bool seek = !wrapped && (delta < -1.0 || delta > 50.0);
-            next[i] = seek ? start : g_cursor[k];
-            break;
+    for (int k = 0; k < MAX_VOICES; k++) {
+        Voice& v = g_voices[k];
+        bool playing = false;
+        for (size_t i = 0; i < n; i++) playing |= v.state.id == now[i].id;
+        if (v.used && !playing) {
+            v.used = false;
+            closed[k] = v.decoder;
         }
     }
     for (size_t i = 0; i < n; i++) {
-        g_cursor[i] = next[i];
-        g_last_pos[i] = (double)tmp[i].position_ms;
+        Voice* v = find_voice(now[i].id);
+        bool move = v && v->state.seeks != now[i].seeks;
+        if (!v) {
+            // There is a free voice: the runtime has as many channels.
+            for (v = g_voices; v->used; v++) {}
+            v->used = true;
+            v->decoder = opened[i];
+            v->rate = opened[i] ? (int)stb_vorbis_get_info(opened[i]).sample_rate : OUT_RATE;
+            move = now[i].position_ms > 0.0f;
+            v->chunk_frames = v->chunk_pos = 0;
+            v->between = 2.0;  // load both frames first
+        }
+        v->state = now[i];
+        if (move && v->decoder) {
+            stb_vorbis_seek(v->decoder, (unsigned)(now[i].position_ms * v->rate / 1000.0f));
+            v->chunk_frames = v->chunk_pos = 0;
+            v->between = 2.0;
+        }
     }
-    memcpy(g_active, tmp, n * sizeof(FnacSound));
-    g_active_count = n;
     mutexUnlock(&g_lock);
+    for (stb_vorbis* decoder : closed) {
+        if (decoder) stb_vorbis_close(decoder);
+    }
 }
 
 void audio_shutdown(void) {

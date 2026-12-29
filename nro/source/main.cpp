@@ -12,9 +12,10 @@
 // Controls:
 //   Left stick / D-pad / touch : move the virtual mouse
 //   A                          : left click, Enter, Space (confirm, continue, interact)
-//   B                          : unused (does not quit)
+//   Left stick / D-pad         : also W, A, S, D
+//   B, Y                       : unused
 //   X                          : Space (confirm, continue, interact)
-//   Y                          : Z
+//   L (hold)                   : Shift (run)
 //   -                          : open the on-screen keyboard (type letters)
 //   R (hold)                   : Backspace
 //   +                          : exit
@@ -63,22 +64,24 @@
 #define ASSET_MAGIC "FNACAT01"
 
 extern "C" {
+// `Sprite` in crates/fusion-core/src/draw.rs, which explains the fields.
 struct FnacSprite {
-    uint16_t image;
-    uint8_t alpha;
-    uint8_t pad;
+    uint16_t image, key_image;
     int32_t x, y, width, height;
-    uint32_t mode;  // 0 normal, 1 additive, 2 subtractive
-    float u0, v0, u1, v1;  // source rectangle in the texture
-    uint8_t tr, tg, tb, blend;  // HWA RGB coefficient and blend
-    uint32_t effect;            // 0 none, 1 SimpleMask, 2 PixelScrambleRev, 3 FlipX
-    float p0, p1, p2, p3;       // effect parameters
-    uint16_t key_image;         // second texture for PixelScrambleRev
-    uint16_t pad2;
+    float u0, v0, u1, v1;  // part of the image, in image pixels
+    uint8_t red, green, blue, alpha;
+    uint32_t blend;
+    uint32_t effect;
+    float p0, p1, p2, p3;
+    float angle, pivot_x, pivot_y;
 };
-static_assert(sizeof(FnacSprite) == 68, "FnacSprite layout matches Rust");
+static_assert(sizeof(FnacSprite) == 76, "FnacSprite layout matches Rust");
+enum { BLEND_NORMAL, BLEND_ADD, BLEND_SUBTRACT, BLEND_DIFFERENCE, BLEND_GRID, BLEND_COUNT };
+enum { EFFECT_NONE, EFFECT_MASK, EFFECT_SCRAMBLE, EFFECT_BLUR, EFFECT_LIGHT };
+#define WHITE_IMAGE 0xFFFF
 
-int fnac_init(const uint8_t* data, size_t len, int32_t start_frame);
+int fnac_init(const uint8_t* data, size_t len, uint32_t seed);
+int fnac_start(int32_t frame);
 uint32_t fnac_pack_version(void);
 const char* fnac_init_error(void);
 void fnac_tick(void);
@@ -91,8 +94,10 @@ int32_t fnac_window_height(void);
 uint32_t fnac_background(void);
 void fnac_set_key(int32_t code, int32_t down);
 void fnac_mouse_move(float x, float y);
-void fnac_mouse_button(int32_t button, int32_t down);
-size_t fnac_sprites(FnacSprite* out, size_t cap);
+void fnac_mouse_press(void);
+int32_t fnac_cursor(void);
+float fnac_fade(void);
+const FnacSprite* fnac_sprites(size_t* count);
 int32_t fnac_instance_count(void);
 int32_t fnac_quit_requested(void);
 void fnac_ini_load(const uint8_t* data, size_t len);
@@ -100,7 +105,6 @@ int32_t fnac_ini_dirty(void);
 size_t fnac_ini_text(uint8_t* out, size_t cap);
 void fnac_ini_clear_dirty(void);
 int32_t fnac_scroll_x(void);
-int32_t fnac_scroll_y(void);
 int32_t fnac_frame_shader(void);
 int32_t fnac_frame_shader_image(void);
 }
@@ -110,18 +114,11 @@ enum {
     VK_BACK = 8,
     VK_ENTER = 13,
     VK_SHIFT = 16,
-    VK_ESCAPE = 27,
     VK_SPACE = 32,
-    VK_LEFT = 37,
-    VK_UP = 38,
     VK_A = 65,
     VK_D = 68,
     VK_S = 83,
     VK_W = 87,
-    VK_RIGHT = 39,
-    VK_DOWN = 40,
-    VK_Z = 90,
-    VK_ANY = 255,
 };
 
 struct Vtx {
@@ -227,9 +224,9 @@ static void open_onscreen_keyboard(void) {
 
 // Keep the per-sprite draw lists off the stack: the main thread stack is small.
 static int g_quad_start[MAX_SPRITES];
-static int g_quad_image[MAX_SPRITES];
-static int g_quad_mode[MAX_SPRITES];
-static int g_quad_sprite[MAX_SPRITES];
+static uint32_t g_quad_image[MAX_SPRITES];
+static uint32_t g_quad_key[MAX_SPRITES];
+static uint32_t g_quad_blend[MAX_SPRITES];
 
 // deko3d requires every memory block size to be a multiple of 0x1000.
 static uint32_t mem_size(uint32_t size) {
@@ -336,7 +333,10 @@ static void ini_save_file(void) {
     if (!g_save_path[0] || !fnac_ini_dirty()) return;
     size_t n = fnac_ini_text(NULL, 0);
     if (n == 0) {
+        // The game erased the save.
+        remove(g_save_path);
         fnac_ini_clear_dirty();
+        boot_log("ini erased", 0);
         return;
     }
     uint8_t* buf = (uint8_t*)malloc(n);
@@ -525,6 +525,21 @@ static uint8_t g_texFailed[MAX_IMAGES];
 static uint32_t g_frameUploads;
 static uint32_t g_frameFails;
 
+// All images together need 650 MB. A frame uses a small part of them, so a
+// frame change is the time to start again when many are loaded.
+#define TEXTURE_BUDGET (256u << 20)
+static uint32_t g_textureBytes;
+
+static void free_textures(void) {
+    dkQueueWaitIdle(g_queue);
+    for (uint32_t i = 0; i < g_assetCount; i++) {
+        if (g_tex[i].ready) dkMemBlockDestroy(g_tex[i].mem);
+        g_tex[i].ready = false;
+        g_texFailed[i] = 0;
+    }
+    g_textureBytes = 0;
+}
+
 // Log the memory the process holds. A homebrew applet has a smaller budget
 // than a full application, so a texture that does not fit shows up here.
 static void boot_mem(const char* tag) {
@@ -603,6 +618,7 @@ static bool upload_texture(uint32_t index) {
     t.width = e.width;
     t.height = e.height;
     t.ready = true;
+    g_textureBytes += mem_size(size);
 
     DkImageView view;
     dkImageViewDefaults(&view, &t.image);
@@ -946,9 +962,9 @@ static int emit_quad(Vtx* verts, float x0, float y0, float x1, float y1, float u
                      float u1, float v1, uint8_t r, uint8_t g, uint8_t b, uint8_t a,
                      float effect = 0.0f, float p0 = 0.0f, float p1 = 0.0f, float p2 = 0.0f,
                      float p3 = 0.0f) {
-    float p[4][2] = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
-    float uv[4][2] = {{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}};
-    int order[6] = {0, 1, 2, 0, 2, 3};
+    const float p[4][2] = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
+    const float uv[4][2] = {{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}};
+    const int order[6] = {0, 1, 2, 0, 2, 3};
     for (int k = 0; k < 6; k++) {
         int c = order[k];
         Vtx& o = verts[k];
@@ -966,6 +982,35 @@ static int emit_quad(Vtx* verts, float x0, float y0, float x1, float y1, float u
         o.p[3] = p3;
     }
     return 6;
+}
+
+// One sprite of the game. `zoom` enlarges the window for the PixelScaler
+// shader. `key` is the second texture of the effect.
+static void emit_sprite(Vtx* verts, const FnacSprite& s, float zoom, const Texture& tex,
+                        const Texture& key) {
+    float x = (float)s.x, y = (float)s.y, w = (float)s.width, h = (float)s.height;
+    float tw = (float)tex.width, th = (float)tex.height;
+    float p0 = s.p0, p1 = s.p1, p2 = s.p2, p3 = s.p3;
+    if (s.effect == EFFECT_LIGHT) {
+        // Image pixels to texture units.
+        p0 *= tw / (float)key.width;
+        p1 *= th / (float)key.height;
+        p2 /= (float)key.width;
+        p3 /= (float)key.height;
+    }
+    // The shader multiplies the colour with alpha for the blend modes that
+    // have no alpha factor.
+    float effect = (float)(s.effect + (s.blend >= BLEND_SUBTRACT ? 8 : 0));
+    emit_quad(verts, x * zoom, y * zoom, (x + w) * zoom, (y + h) * zoom, s.u0 / tw, s.v0 / th,
+              s.u1 / tw, s.v1 / th, s.red, s.green, s.blue, s.alpha, effect, p0, p1, p2, p3);
+    if (s.angle == 0.0f) return;
+    float turn = s.angle * (float)M_PI / 180.0f, c = cosf(turn), d = sinf(turn);
+    const float corners[6][2] = {{0, 0}, {w, 0}, {w, h}, {0, 0}, {w, h}, {0, h}};
+    for (int k = 0; k < 6; k++) {
+        float dx = corners[k][0] - s.pivot_x, dy = corners[k][1] - s.pivot_y;
+        ndc((x + s.pivot_x + dx * c + dy * d) * zoom, (y + s.pivot_y - dx * d + dy * c) * zoom,
+            &verts[k].x, &verts[k].y);
+    }
 }
 
 #ifdef FNAC_CTOR_PROBE
@@ -1100,8 +1145,13 @@ int main(int argc, char** argv) {
     boot_log("game pack", (long)game_version);
     diagf("pack %u frame %d, init now", (unsigned)game_version, (int)start_frame);
     boot_log("fnac_init begin", (long)start_frame);
-    int rc = fnac_init((const uint8_t*)game_data, game_size, start_frame);
+    int rc = fnac_init((const uint8_t*)game_data, game_size, (uint32_t)armGetSystemTick());
     free(game_data);
+    // The events of the first frame read the save file at once.
+    if (rc == 0) {
+        ini_load_file();
+        rc = fnac_start(start_frame);
+    }
     diagf("fnac_init %d", rc);
     boot_log("fnac_init", rc);
     if (rc != 0) {
@@ -1110,9 +1160,6 @@ int main(int argc, char** argv) {
         fail(msg, fnac_init_error());
         return 1;
     }
-    // Load the save file before the first tick, so the frame's start events
-    // see the saved values.
-    ini_load_file();
     prompts_set_path(path);
     prompts_load();
     // Start the virtual cursor on the New Game button so A starts a game.
@@ -1155,7 +1202,6 @@ int main(int argc, char** argv) {
     HidTouchScreenState touch = {0};
     hidInitializeTouchScreen();
 
-    FnacSprite* sprites = (FnacSprite*)malloc(sizeof(FnacSprite) * MAX_SPRITES);
     Vtx* verts = (Vtx*)dkMemBlockGetCpuAddr(g_dataMem);
     DkBlendState blend;
     dkBlendStateDefaults(&blend);
@@ -1163,24 +1209,27 @@ int main(int argc, char** argv) {
     dkColorStateDefaults(&color);
     dkColorStateSetBlendEnable(&color, 0, true);
     // dkBlendStateDefaults already uses SrcAlpha/InvSrcAlpha for colour and
-    // One/Zero for alpha. Only the two ink states need other factors.
-    DkBlendState blends[4];
-    for (int i = 0; i < 4; i++) dkBlendStateDefaults(&blends[i]);
-    // Fusion ink 9 (add): glBlendFunc(SRC_ALPHA, ONE), i.e. src*a + dst.
-    // Fusion ink 11 (subtract): REVERSE_SUBTRACT with glBlendFunc(DST_COLOR,
-    // ONE), i.e. dst - src*dst. Both verified against Anaconda's player.
-    blends[1].srcColorBlendFactor = DkBlendFactor_SrcAlpha;
-    blends[1].dstColorBlendFactor = DkBlendFactor_One;
-    blends[2].colorBlendOp = DkBlendOp_RevSub;
-    blends[2].srcColorBlendFactor = DkBlendFactor_DstColor;
-    blends[2].dstColorBlendFactor = DkBlendFactor_One;
+    // One/Zero for alpha. The others give, with src already multiplied by its
+    // alpha:
+    DkBlendState blends[BLEND_COUNT];
+    for (DkBlendState& b : blends) dkBlendStateDefaults(&b);
+    // Add: src + dst.
+    blends[BLEND_ADD].srcColorBlendFactor = DkBlendFactor_SrcAlpha;
+    blends[BLEND_ADD].dstColorBlendFactor = DkBlendFactor_One;
+    // Subtract: dst - src*dst.
+    blends[BLEND_SUBTRACT].srcColorBlendFactor = DkBlendFactor_Zero;
+    blends[BLEND_SUBTRACT].dstColorBlendFactor = DkBlendFactor_InvSrcColor;
+    // Difference: src + dst - 2*src*dst. There is no absolute value; this is
+    // the same for black and white and close in between.
+    blends[BLEND_DIFFERENCE].srcColorBlendFactor = DkBlendFactor_InvDstColor;
+    blends[BLEND_DIFFERENCE].dstColorBlendFactor = DkBlendFactor_InvSrcColor;
     // PixelScaler grid: dst - grid, alpha unchanged.
-    blends[3].colorBlendOp = DkBlendOp_RevSub;
-    blends[3].srcColorBlendFactor = DkBlendFactor_One;
-    blends[3].dstColorBlendFactor = DkBlendFactor_One;
-    blends[3].alphaBlendOp = DkBlendOp_Add;
-    blends[3].srcAlphaBlendFactor = DkBlendFactor_Zero;
-    blends[3].dstAlphaBlendFactor = DkBlendFactor_One;
+    blends[BLEND_GRID].colorBlendOp = DkBlendOp_RevSub;
+    blends[BLEND_GRID].srcColorBlendFactor = DkBlendFactor_One;
+    blends[BLEND_GRID].dstColorBlendFactor = DkBlendFactor_One;
+    blends[BLEND_GRID].alphaBlendOp = DkBlendOp_Add;
+    blends[BLEND_GRID].srcAlphaBlendFactor = DkBlendFactor_Zero;
+    blends[BLEND_GRID].dstAlphaBlendFactor = DkBlendFactor_One;
     DkColorWriteState write;
     dkColorWriteStateDefaults(&write);
     DkRasterizerState raster;
@@ -1208,7 +1257,6 @@ int main(int argc, char** argv) {
         if (down & HidNpadButton_Plus) break;
         if (down & HidNpadButton_Minus) {
             g_mouseDown = false;
-            fnac_mouse_button(0, 0);
             open_onscreen_keyboard();
         }
 
@@ -1244,10 +1292,9 @@ int main(int argc, char** argv) {
                 on_toggle = true;
             }
         }
-        if (click && !g_mouseDown && !on_toggle) fnac_mouse_button(0, 1);
-        if (!click && g_mouseDown) fnac_mouse_button(0, 0);
-        g_mouseDown = click;
         fnac_mouse_move(g_mouseX, g_mouseY);
+        if (click_edge && !on_toggle) fnac_mouse_press();
+        g_mouseDown = click;
 
         // Send queued keyboard characters: one tick down, one tick up.
         if (g_activeKey >= 0) {
@@ -1258,19 +1305,12 @@ int main(int argc, char** argv) {
             fnac_set_key(g_activeKey, 1);
         }
         fnac_set_key(VK_ENTER, click ? 1 : 0);
-        // B does not send Escape: the game's frames treat Escape as "end
+        // No button sends Escape: the game's frames treat it as "end
         // application", which closed the NRO to the homebrew menu.
-        fnac_set_key(VK_ESCAPE, 0);
-        // The game confirms dialogue and Yes/No choices with Space, and also
-        // accepts X in the prompts. A must confirm too, so it sends Space
-        // along with its mouse click and Enter.
-        fnac_set_key(VK_SPACE,
-                     (down & (HidNpadButton_X | HidNpadButton_A)) ? 1 : 0);
-        fnac_set_key(VK_Z, (down & HidNpadButton_Y) ? 1 : 0);
-        fnac_set_key(VK_LEFT, (held & HidNpadButton_Left) ? 1 : 0);
-        fnac_set_key(VK_RIGHT, (held & HidNpadButton_Right) ? 1 : 0);
-        fnac_set_key(VK_UP, (held & HidNpadButton_Up) ? 1 : 0);
-        fnac_set_key(VK_DOWN, (held & HidNpadButton_Down) ? 1 : 0);
+        //
+        // The game confirms dialogue and Yes/No choices with Space, so A
+        // sends it along with its mouse click and Enter.
+        fnac_set_key(VK_SPACE, (held & (HidNpadButton_X | HidNpadButton_A)) ? 1 : 0);
         fnac_set_key(VK_SHIFT, (held & HidNpadButton_L) ? 1 : 0);
         fnac_set_key(VK_BACK, (held & HidNpadButton_R) ? 1 : 0);
         // Left stick / D-pad also act as WASD, which is what the Dreamscape
@@ -1283,7 +1323,6 @@ int main(int argc, char** argv) {
         fnac_set_key(VK_D, mvRight ? 1 : 0);
         fnac_set_key(VK_W, mvUp ? 1 : 0);
         fnac_set_key(VK_S, mvDown ? 1 : 0);
-        fnac_set_key(VK_ANY, down ? 1 : 0);
 
         static unsigned long long ticks = 0;
         static int32_t last_frame = -1;
@@ -1303,6 +1342,7 @@ int main(int argc, char** argv) {
         bool frame_changed = this_frame != last_frame;
         if (frame_changed) {
             last_frame = this_frame;
+            if (g_frameFails > 0 || g_textureBytes > TEXTURE_BUDGET) free_textures();
             g_frameUploads = 0;
             g_frameFails = 0;
             if (this_frame == 4) {
@@ -1314,7 +1354,9 @@ int main(int argc, char** argv) {
 
         dkCmdBufClear(g_cmdbuf);
 
-        size_t count = fnac_sprites(sprites, MAX_SPRITES);
+        size_t count = 0;
+        const FnacSprite* sprites = fnac_sprites(&count);
+        if (count > MAX_SPRITES) count = MAX_SPRITES;
         if (frame_changed) {
             boot_log("frame", (long)this_frame);
             boot_log("frame instances", (long)fnac_instance_count());
@@ -1324,7 +1366,7 @@ int main(int argc, char** argv) {
         }
         for (size_t i = 0; i < count; i++) {
             if (sprites[i].image < g_assetCount) ensure_texture(sprites[i].image);
-            if (sprites[i].effect == 2 && sprites[i].key_image < g_assetCount)
+            if (sprites[i].effect == EFFECT_SCRAMBLE || sprites[i].effect == EFFECT_LIGHT)
                 ensure_texture(sprites[i].key_image);
         }
         if (ticks == 1) boot_log("first sprites", (long)count);
@@ -1340,33 +1382,27 @@ int main(int argc, char** argv) {
         uint8_t bb = (uint8_t)((bgc >> 16) & 0xFF);
 
         // Background over the game area.
-        vn += emit_quad(verts + vn, g_offX, g_offY, g_offX + g_gameW * g_scale,
-                        g_offY + g_gameH * g_scale, 0.0f, 0.0f, 1.0f, 1.0f, br, bg, bb, 255);
+        vn += emit_quad(verts + vn, 0.0f, 0.0f, (float)g_gameW, (float)g_gameH,
+                        0.0f, 0.0f, 1.0f, 1.0f, br, bg, bb, 255);
         int bg_vertices = vn;
 
         int drawn = 0;
         for (size_t i = 0; i < count; i++) {
-            FnacSprite& s = sprites[i];
-            if (s.image >= g_assetCount || !g_tex[s.image].ready) continue;
-            float sx = (float)s.x, sy = (float)s.y;
-            float sw = (float)s.width, sh = (float)s.height;
-            if (zoom4) {
-                sx *= 4.0f;
-                sy *= 4.0f;
-                sw *= 4.0f;
-                sh *= 4.0f;
-            }
-            // Deepscape frames have over a thousand tile sprites around the
-            // level; skip the ones outside the game window.
-            if (sx >= (float)g_gameW || sy >= (float)g_gameH ||
-                sx + sw <= 0.0f || sy + sh <= 0.0f)
-                continue;
+            const FnacSprite& s = sprites[i];
+            uint32_t image = s.image == WHITE_IMAGE ? WHITE_SLOT : s.image;
+            if (image >= MAX_IMAGES || !g_tex[image].ready) continue;
+            // The runtime leaves out sprites outside the window; the zoom
+            // shows only its top left part.
+            if (zoom4 && s.angle == 0.0f && (s.x >= g_gameW / 4 || s.y >= g_gameH / 4)) continue;
+            uint32_t key = WHITE_SLOT;
+            if ((s.effect == EFFECT_SCRAMBLE || s.effect == EFFECT_LIGHT) &&
+                s.key_image < g_assetCount && g_tex[s.key_image].ready)
+                key = s.key_image;
             g_quad_start[drawn] = vn;
-            g_quad_image[drawn] = s.image;
-            g_quad_mode[drawn] = s.mode < 3 ? (int)s.mode : 0;
-            g_quad_sprite[drawn] = (int)i;
-            emit_quad(verts + vn, sx, sy, sx + sw, sy + sh, s.u0, s.v0, s.u1, s.v1,
-                      s.tr, s.tg, s.tb, s.alpha, (float)s.effect, s.p0, s.p1, s.p2, s.p3);
+            g_quad_image[drawn] = image;
+            g_quad_key[drawn] = key;
+            g_quad_blend[drawn] = s.blend < BLEND_GRID ? s.blend : BLEND_NORMAL;
+            emit_sprite(verts + vn, s, zoom4 ? 4.0f : 1.0f, g_tex[image], g_tex[key]);
             vn += 6;
             drawn++;
         }
@@ -1384,6 +1420,13 @@ int main(int argc, char** argv) {
                       0.0f, 0.0f, 1.0f, 1.0f, 255, 255, 255, 255);
             vn += 6;
         }
+
+        // The frame fades in from black.
+        int fade_start = vn;
+        float fade = fnac_fade();
+        if (fade > 0.0f)
+            vn += emit_quad(verts + vn, 0.0f, 0.0f, (float)g_gameW, (float)g_gameH, 0.0f, 0.0f,
+                            1.0f, 1.0f, 0, 0, 0, (uint8_t)(fade * 255.0f));
 
         // Controller prompts: a small legend at the bottom right and an A
         // icon right of each visible menu button. The settings row stays
@@ -1437,7 +1480,7 @@ int main(int argc, char** argv) {
         float barX0 = (float)g_gameW - 8.0f - totalW - 8.0f;
         float barY0 = (float)g_gameH - 30.0f;
         bool prompts_on = g_showPrompts && g_promptTex.ready;
-        int white_start = vn;
+        int white_start = fade_start;
         if (prompts_on) {
             emit_quad(verts + vn, barX0, barY0, (float)g_gameW - 4.0f, (float)g_gameH - 4.0f,
                       0.0f, 0.0f, 1.0f, 1.0f, 0, 0, 0, 150);
@@ -1496,7 +1539,7 @@ int main(int argc, char** argv) {
             if (this_frame == 4) {
                 const PromptRect& ar = kPromptRects[PROMPT_ICON_A];
                 for (size_t i = 0; i < count && vn + 6 <= PROMPT_VERTICES; i++) {
-                    FnacSprite& s = sprites[i];
+                    const FnacSprite& s = sprites[i];
                     if (s.width >= 200 && s.width <= 420 && s.height >= 40 &&
                         s.height <= 80 && s.x < 120 && s.y > 400) {
                         float ax = (float)(s.x + s.width) + 8.0f;
@@ -1512,9 +1555,9 @@ int main(int argc, char** argv) {
         }
         int prompt_count = vn - prompt_start;
 
-        // Cursor: only on the menu, not in gameplay or the Dreamscape.
+        // Cursor: only where the game shows the mouse pointer.
         int cursor_start = -1;
-        if (this_frame == 4) {
+        if (fnac_cursor()) {
             cursor_start = vn;
             emit_quad(verts + vn, g_mouseX - 6, g_mouseY - 6, g_mouseX + 6, g_mouseY + 6,
                       0.0f, 0.0f, 1.0f, 1.0f, 255, 220, 40, 210);
@@ -1548,33 +1591,22 @@ int main(int argc, char** argv) {
         // Draw runs of sprites that share texture, blend mode and key texture
         // in one draw call.
         for (int i = 0; i < drawn; ) {
-            const FnacSprite& s = sprites[g_quad_sprite[i]];
-            uint16_t key = WHITE_SLOT;
-            if (s.effect == 2 && s.key_image < g_assetCount && g_tex[s.key_image].ready)
-                key = s.key_image;
             int j = i + 1;
-            while (j < drawn) {
-                const FnacSprite& sj = sprites[g_quad_sprite[j]];
-                uint16_t keyj = WHITE_SLOT;
-                if (sj.effect == 2 && sj.key_image < g_assetCount && g_tex[sj.key_image].ready)
-                    keyj = sj.key_image;
-                if (g_quad_image[j] != g_quad_image[i] ||
-                    g_quad_mode[j] != g_quad_mode[i] || keyj != key)
-                    break;
+            while (j < drawn && g_quad_image[j] == g_quad_image[i] &&
+                   g_quad_blend[j] == g_quad_blend[i] && g_quad_key[j] == g_quad_key[i])
                 j++;
-            }
-            dkCmdBufBindBlendState(g_cmdbuf, 0, &blends[g_quad_mode[i]]);
+            dkCmdBufBindBlendState(g_cmdbuf, 0, &blends[g_quad_blend[i]]);
             dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 0,
                                 dkMakeTextureHandle(g_quad_image[i], zoom4 ? 1 : 0));
             dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 1,
-                                dkMakeTextureHandle(key, zoom4 ? 1 : 0));
+                                dkMakeTextureHandle(g_quad_key[i], zoom4 ? 1 : 0));
             dkCmdBufDraw(g_cmdbuf, DkPrimitive_Triangles, (uint32_t)(6 * (j - i)), 1,
                          (uint32_t)g_quad_start[i], 0);
             i = j;
         }
         if (grid_start >= 0) {
             // Subtract the scanline grid from the zoomed scene.
-            dkCmdBufBindBlendState(g_cmdbuf, 0, &blends[3]);
+            dkCmdBufBindBlendState(g_cmdbuf, 0, &blends[BLEND_GRID]);
             dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 0,
                                 dkMakeTextureHandle((uint32_t)grid_image, 1));
             dkCmdBufBindTexture(g_cmdbuf, DkStage_Fragment, 1,

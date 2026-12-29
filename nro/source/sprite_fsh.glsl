@@ -14,7 +14,9 @@ void main()
 {
     vec4 texel = texture(sprite, inUV);
     vec3 rgb = texel.rgb;
-    int effect = int(inEffect + 0.5);
+    float alpha = texel.a;
+    int code = int(inEffect + 0.5);
+    int effect = code & 7;
     if (effect == 1) {
         // SimpleMask.fx: rgb = rgb + (fC - rgb) * fFade.
         rgb = rgb + (inParams.rgb - rgb) * inParams.a;
@@ -29,8 +31,21 @@ void main()
         if (d.b < 0.0) d.b += wrap;
         rgb = d;
     } else if (effect == 3) {
-        // FlipX.fx: mirror the texture horizontally.
-        rgb = texture(sprite, vec2(1.0 - inUV.x, inUV.y)).rgb;
+        // DirBlur: seven samples along a line.
+        vec4 sum = texel;
+        for (int i = 1; i <= 3; i++) {
+            vec2 step = inParams.xy * (float(i) / 3.0);
+            sum += texture(sprite, inUV + step) + texture(sprite, inUV - step);
+        }
+        rgb = sum.rgb / 7.0;
+        alpha = sum.a / 7.0;
+    } else if (effect == 4) {
+        // The flashlight in the darkness of the night.
+        rgb *= 1.0 - texture(keyTex, inUV * inParams.xy + inParams.zw).a;
     }
-    outColor = vec4(rgb * inColor.rgb, texel.a * inColor.a);
+    rgb *= inColor.rgb;
+    alpha *= inColor.a;
+    // Blend modes without an alpha factor.
+    if (code >= 8) rgb *= alpha;
+    outColor = vec4(rgb, alpha);
 }
