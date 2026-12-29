@@ -201,6 +201,7 @@ being guessed.
 - [JOURNEY.MD](JOURNEY.MD) — full development log.
 - [TODO.MD](TODO.MD) — open bugs, approximations and checks.
 - [docs/OPCODES.md](docs/OPCODES.md) — event opcodes and how they work.
+- [CREDITS.md](CREDITS.md) — thanks to the people who helped.
 
 ## Legal
 
