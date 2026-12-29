@@ -2,7 +2,8 @@
 
 Progress log for the Five Nights at Candy's 3 Switch recompilation. Newest
 entry first. Every number below comes from a run on the real v1.0.3 EXE
-(SHA-256 `549a95d0…160731`).
+(SHA-256 `549a95d0…160731`). Open items and open hardware checks are tracked
+in [TODO.MD](TODO.MD).
 
 ## 2026-12-24 — Night 1 loads: RestrictFor condition (build 1216p)
 
