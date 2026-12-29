@@ -19,7 +19,7 @@ BUILD       := build
 SOURCES     := source
 INCLUDES    := include
 
-APP_TITLE := FNAC3 1216q
+APP_TITLE := FNAC 3
 APP_AUTHOR  := jesus5230
 APP_VERSION := 0.2.0
 APP_ICON    := $(CURDIR)/icon.jpg
