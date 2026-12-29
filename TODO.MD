@@ -6,7 +6,10 @@ See `PLAN.md` for the full plan and `JOURNEY.MD` for what each build changed.
 
 ## Open bugs after build 1216q
 
-All of these are visual only. None blocks the game.
+All of these are visual only, except the Settings section bug. None blocks
+the game.
+
+- [ ] **Settings section.** It has a bug on real hardware.
 
 - [ ] **Frame 38 cross-fade.** It starts from black, not from the picture of
       the frame before.
@@ -31,6 +34,9 @@ All of these are visual only. None blocks the game.
       renders of frame 23.
 
 ## Open hardware checks
+
+The port is tested on hardware: night gameplay runs and the Menu runs. The
+Settings section has a bug. These checks are still open:
 
 - [ ] Night 1 loads after the Night Intro and reaches Frame 2.
 - [ ] Dialogue boxes and text show in Deepscape.

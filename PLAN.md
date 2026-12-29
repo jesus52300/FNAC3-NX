@@ -14,8 +14,9 @@ logic from a video or a screenshot.
 Text, sound, the save file, movement, Platform and Box2D are done. Every
 condition and action of the game has code. What is left is mostly checks:
 
-1. **Playtests.** Run build 1216q on a console: 60 fps, memory, sound,
-   controls and clean exit. The list is in `TODO.MD`.
+1. **Playtests.** Build 1216q is tested on a console: night gameplay runs and
+   the Menu runs, with a bug in the Settings section. Still open: 60 fps,
+   memory, sound, controls and clean exit. The list is in `TODO.MD`.
 2. **Parity pass**, after the playtests. Compare each night with the PC game at
    fixed times: cameras, doors, power and scares. Then the other scenes.
 3. **Visual gaps.** The frame 38 cross-fade and the exact difference blend.

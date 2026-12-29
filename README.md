@@ -42,13 +42,13 @@ timing, movement or AI can still be wrong. Known approximations are listed in
 | Menu, Dreamscape, Deepscape, Theater, minigames | **Run** headless and react to input. Several of them are viewed in Eden. |
 | Nights | **Run.** Idle headless runs of nights 1 and 2 reach 6 AM; nights 3 to 6 end in a jumpscare. Not compared side by side with the PC game. |
 | Audio | **Written, not listened to.** `sounds.fnac` holds the 138 samples (20 MB). Each sound streams from its own Ogg decoder into a 48 kHz mixer with channels, volume, pan and frequency. Hardware check is open. |
-| Switch hardware | **Not tested** with the current engine. |
+| Switch hardware | **Tested on hardware.** Night gameplay runs and the Menu runs. The Settings section has a bug. |
 
 ## Completion report
 
 **10 of 14 milestones complete (71%).** This counts milestones, not how close
 the game is to the original. What is left is comparison with the PC game,
-listening to the sound and tests on a console.
+listening to the sound and the bug in the Settings section.
 
 ```text
 ██████████████████████████████░░░░░░░░░░░░  71%   (10 of 14 milestones)
@@ -69,7 +69,7 @@ listening to the sound and tests on a console.
 | 11 | `kcini` save file persistence | ✅ done |
 | 12 | Menu 1:1: text, pages, stars and effects | 🟨 runs; not compared with the PC game |
 | 13 | Night gameplay 1:1: cameras, doors, power, scares | 🟨 runs; not compared with the PC game |
-| 14 | Current runtime on real Switch hardware | 🔲 not started |
+| 14 | Current runtime on real Switch hardware | 🟨 tested; night gameplay and Menu run, Settings section has a bug |
 
 The next work is in [PLAN.md](PLAN.md). The full history and every
 measured result are in [JOURNEY.MD](JOURNEY.MD).

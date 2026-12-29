@@ -42,8 +42,10 @@ The pack format changed (`PACK_VERSION` 16), so **the NRO needs a new
   nights 1 and 2 idle reach 6 AM, nights 3 to 6 idle end in Game Over. Eden:
   frames 4, 9, 10, 17, 22, 23, 24, 46 and 49 viewed at 60 fps; A starts a new game, stick
   and D-pad walk in Dreamscape.
-- **Not checked:** Switch hardware, how the sound is to the ear, and a side by
-  side comparison with the PC game.
+- **Tested on hardware:** night gameplay runs and the Menu runs. The
+  Settings section has a bug.
+- **Not checked:** how the sound is to the ear, and a side by side comparison
+  with the PC game.
 - NRO title `FNAC3 1216q` (892,984 bytes, MD5
   `7e8bbe5c2a5a268cef95d845ae65a053`); `game.fnac` 1,976,944 bytes, MD5
   `f43d1e2b7f1f55627d037460d871d5a3`; `assets.fnac` MD5
