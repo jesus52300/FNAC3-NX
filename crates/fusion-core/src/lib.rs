@@ -8,9 +8,16 @@
 
 extern crate alloc;
 
+pub mod animation;
 pub mod bin;
+pub mod collide;
+pub mod draw;
 pub mod event;
+pub mod ini;
 pub mod model;
+pub mod movement;
+pub mod sound;
+pub mod value;
 pub mod vm;
 
 pub use model::*;
@@ -19,4 +26,4 @@ pub use model::*;
 pub const PACK_MAGIC: &[u8; 8] = b"FNACIR01";
 
 /// Version of the IR layout written by the decompiler.
-pub const PACK_VERSION: u32 = 15;
+pub const PACK_VERSION: u32 = 16;

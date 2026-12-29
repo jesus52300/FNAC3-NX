@@ -6,13 +6,30 @@
 #[cfg(feature = "pack")]
 use alloc::vec::Vec;
 
+/// Pack a game for the runtime. The undecoded copies of the original data
+/// (`raw` fields) stay in `game.json` only: the runtime never reads them and
+/// they are a third of the file.
 #[cfg(feature = "pack")]
 pub fn encode(game: &crate::Game) -> Vec<u8> {
-    use alloc::vec::Vec;
+    let mut game = game.clone();
+    for object in &mut game.objects {
+        object.raw_common = Vec::new();
+        object.raw_effects = Vec::new();
+    }
+    for event in game.frames.iter_mut().flat_map(|f| &mut f.events) {
+        let conditions = event.conditions.iter_mut().flat_map(|c| &mut c.params);
+        let actions = event.actions.iter_mut().flat_map(|a| &mut a.params);
+        for param in conditions.chain(actions) {
+            param.raw = Vec::new();
+            for item in param.expr.iter_mut().flat_map(|e| &mut e.items) {
+                item.raw = Vec::new();
+            }
+        }
+    }
     let mut out = Vec::new();
     out.extend_from_slice(crate::PACK_MAGIC);
     out.extend_from_slice(&crate::PACK_VERSION.to_le_bytes());
-    let body = postcard::to_allocvec(game).expect("postcard encode");
+    let body = postcard::to_allocvec(&game).expect("postcard encode");
     out.extend_from_slice(&body);
     out
 }

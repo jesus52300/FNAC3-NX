@@ -54,6 +54,9 @@ pub struct Meta {
     pub window_height: i32,
     pub frame_rate: i32,
     pub graphics_mode: i16,
+    /// Application "new flags" word. Bit 0: samples keep playing when the
+    /// frame changes.
+    pub new_flags: u16,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -94,9 +97,14 @@ pub struct ObjectDef {
     /// Fusion object type: 2 active, 1 backdrop, 7 counter, 32+ extension.
     pub object_type: i16,
     pub flags: i16,
-    /// Object common "new flags" word. Bit 3 (`0x0008`) is VisibleAtStart.
+    /// Object common flags word. `0x0800`: the object does not follow the
+    /// scrolling, `0x2000`: it is not destroyed when it is far outside.
+    pub object_flags: u16,
+    /// Object common "new flags" word. Bit 2 (`0x0004`) is "collide as a
+    /// box", bit 3 (`0x0008`) is VisibleAtStart.
     pub oc_flags2: u16,
-    /// Object common preferences bit 10: use fine (pixel-accurate) collisions.
+    /// Pixel-accurate collisions ("Use fine detection"): the box bit of the
+    /// new-flags word is clear.
     pub fine_collisions: bool,
     /// Object common "DoNotCreateAtStart" flag. Fusion stores this as the
     /// extra word after the object flags: the Russian-language value 6 in
@@ -123,6 +131,7 @@ pub struct ObjectDef {
     pub movements: Vec<Movement>,
     pub counter: Option<CounterDef>,
     pub text_blitter: Option<TextBlitterDef>,
+    pub platform: Option<PlatformDef>,
     pub backdrop: Option<BackdropDef>,
     /// Fusion qualifier ids from the object common header (0xFFFF entries
     /// are empty slots). Events refer to a qualifier with bit 15 set.
@@ -182,6 +191,8 @@ pub struct CounterDef {
     pub font: i16,
     /// Image handles for `0..9 - + . e` when display_type is numbers.
     pub images: Vec<i16>,
+    /// Fill colour of a bar.
+    pub color: [u8; 3],
 }
 
 /// Clickteam `txtblt.mfx` object data. The text is drawn from one sprite-sheet
@@ -207,8 +218,37 @@ pub struct TextBlitterDef {
     pub flags: i32,
     /// Characters in glyph-sheet order.
     pub charmap: String,
+    /// Left, top, right and bottom margins.
+    pub margins: [i32; 4],
+    /// 0 left, 1 centre, 2 right.
     pub horizontal_align: i32,
+    /// 0 top, 1 centre, 2 bottom.
     pub vertical_align: i32,
+    /// 0 none, 2 sine wave.
+    pub animation: u8,
+    pub animation_speed: i32,
+    /// Sine wave: 1 = wave length divisor, 2 = height in pixels.
+    pub animation_params: Vec<i32>,
+}
+
+/// Clickteam Platform Movement object data. Speeds are in hundredths of a
+/// pixel per loop.
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct PlatformDef {
+    pub max_x: i32,
+    pub max_y: i32,
+    pub x_accel: i32,
+    pub x_decel: i32,
+    pub gravity: i32,
+    pub jump_strength: i32,
+    pub jump_hold: i32,
+    pub step_up: i32,
+    pub slope_correction: i32,
+    /// Stop at platforms from below too.
+    pub through_collision_top: bool,
+    /// Jump through platforms.
+    pub jump_through: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -229,6 +269,10 @@ pub struct Frame {
     pub width: i32,
     pub height: i32,
     pub background: u32,
+    /// Frame header flags.
+    pub flags: u32,
+    /// Fade-in transition (chunk 13115).
+    pub fade_in: Option<Transition>,
     /// Fusion virtual size rectangle (frame chunk 13122). It sets the scroll
     /// area for CenterDisplayX/Y.
     #[cfg_attr(feature = "serde", serde(default))]
@@ -249,9 +293,6 @@ pub struct Frame {
     pub groups: Vec<GroupDef>,
 }
 
-/// One event group of a frame. Fusion stores groups as event markers
-/// (`-1/-10` start, `-1/-11` end); the decompiler turns them into this list
-/// and tags every event with its group path.
 #[derive(Debug, Clone, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct FrameEffect {
@@ -261,6 +302,25 @@ pub struct FrameEffect {
     pub params: Vec<u32>,
 }
 
+/// A transition between frames.
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Transition {
+    /// Transition file, for example `cctrans.mfx`.
+    pub module: String,
+    /// Four-letter id of the effect inside that file.
+    pub effect: String,
+    pub duration_ms: i32,
+    /// Bit 0: fade to or from `color` instead of the other picture.
+    pub flags: u32,
+    /// R, G, B, 0.
+    pub color: [u8; 4],
+    pub params: Vec<u8>,
+}
+
+/// One event group of a frame. Fusion stores groups as event markers
+/// (`-1/-10` start, `-1/-11` end); the decompiler turns them into this list
+/// and tags every event with its group path.
 #[derive(Debug, Clone, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct GroupDef {
@@ -281,6 +341,8 @@ pub struct Layer {
     pub backgrounds: i32,
     /// Index of the first backdrop object on this layer.
     pub background_index: i32,
+    /// Ink effect of the whole layer, numbered like `ObjectInfo::ink_effect`.
+    pub ink_effect: u32,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -405,4 +467,6 @@ pub struct SoundRef {
     /// audio bytes live in `sounds.fnac`, not in the packed IR.
     #[cfg_attr(feature = "serde", serde(default))]
     pub duration_ms: f64,
+    /// Sample rate in Hz.
+    pub rate: u32,
 }

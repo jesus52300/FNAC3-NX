@@ -20,7 +20,7 @@
 //! the user's own copy of the game.
 
 use std::fs::File;
-use std::io::{Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use crate::bc;
@@ -135,5 +135,48 @@ impl AssetWriter {
         debug_assert_eq!(20 + ENTRY_SIZE * self.entries.len() as u64, self.data_start);
         self.file.flush()?;
         Ok(self.written)
+    }
+}
+
+/// Reads the pack back, for the headless renderer.
+pub struct AssetReader {
+    file: File,
+    entries: Vec<Entry>,
+}
+
+impl AssetReader {
+    pub fn open(path: &Path) -> std::io::Result<Self> {
+        let bad = |msg: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, msg);
+        let mut file = File::open(path)?;
+        let mut head = [0u8; 16];
+        file.read_exact(&mut head)?;
+        if &head[..8] != MAGIC || head[8..12] != VERSION.to_le_bytes() {
+            return Err(bad("not an image pack of this version"));
+        }
+        let count = u32::from_le_bytes([head[12], head[13], head[14], head[15]]) as usize;
+        let mut index = vec![0u8; count * ENTRY_SIZE as usize];
+        file.read_exact(&mut index)?;
+        let entries = index
+            .chunks_exact(ENTRY_SIZE as usize)
+            .map(|e| Entry {
+                offset: u64::from_le_bytes(e[..8].try_into().unwrap()),
+                size: u32::from_le_bytes(e[8..12].try_into().unwrap()),
+                width: u16::from_le_bytes([e[12], e[13]]),
+                height: u16::from_le_bytes([e[14], e[15]]),
+                format: e[16],
+            })
+            .collect();
+        Ok(AssetReader { file, entries })
+    }
+
+    /// Decode image `index` to RGBA8. Returns the packed size, which is
+    /// padded to a multiple of 4 for BC1/BC3 images, and the pixels.
+    pub fn read(&mut self, index: usize) -> std::io::Result<Option<(u32, u32, Vec<u8>)>> {
+        let Some(e) = self.entries.get(index).cloned() else { return Ok(None) };
+        let mut data = vec![0u8; e.size as usize];
+        self.file.seek(SeekFrom::Start(e.offset))?;
+        self.file.read_exact(&mut data)?;
+        let rgba = bc::decode(e.format, e.width, e.height, &data);
+        Ok(Some((e.width as u32, e.height as u32, rgba)))
     }
 }

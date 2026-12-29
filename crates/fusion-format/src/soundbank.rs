@@ -32,16 +32,16 @@ pub struct SoundEntry {
     pub data: Vec<u8>,
 }
 
-/// Length of an Ogg Vorbis file in milliseconds, from the Vorbis
-/// identification header (sample rate) and the granule position of the last
-/// page. Returns `None` for data that is not Ogg Vorbis.
-pub fn ogg_duration_ms(data: &[u8]) -> Option<f64> {
+/// Sample rate and length in milliseconds of an Ogg Vorbis file, from the
+/// Vorbis identification header and the granule position of the last page.
+/// Returns `None` for data that is not Ogg Vorbis.
+pub fn ogg_info(data: &[u8]) -> Option<(u32, f64)> {
     let rate = vorbis_sample_rate(data)?;
     let granule = last_granule(data)?;
     if rate == 0 || granule <= 0 {
         return None;
     }
-    Some(granule as f64 * 1000.0 / rate as f64)
+    Some((rate, granule as f64 * 1000.0 / rate as f64))
 }
 
 /// Sample rate from the first `\x01vorbis` packet.

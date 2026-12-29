@@ -1,6 +1,6 @@
 //! Decompiles a Fusion 2.5 standalone EXE into [`fusion_core::Game`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -34,6 +34,7 @@ const CHUNK_FRAME: i16 = 13107;
 const FRAME_HEADER: i16 = 13108;
 const FRAME_NAME: i16 = 13109;
 const FRAME_INSTANCES: i16 = 13112;
+const FRAME_FADE_IN: i16 = 13115;
 const FRAME_EVENTS: i16 = 13117;
 const FRAME_LAYERS: i16 = 13121;
 const FRAME_HANDLE: i16 = 13124;
@@ -435,8 +436,8 @@ impl GameBuilder {
     fn read_app_header(&mut self, data: &[u8]) -> Result<()> {
         let mut r = Reader::new(data);
         r.i32()?; // size
-        r.i16()?;
-        r.i16()?;
+        r.i16()?; // flags
+        self.game.meta.new_flags = r.u16()?;
         self.game.meta.graphics_mode = r.i16()?;
         r.i16()?;
         self.game.meta.window_width = r.i16()? as i32;
@@ -755,7 +756,7 @@ impl GameBuilder {
         let _version = r.i32()?;
         let ext_off = r.i16()?;
         let counter_off = r.u16()? as usize;
-        let _flags = r.u16()?;
+        def.object_flags = r.u16()?;
         // CTFAK and Anaconda both read this extra word and treat value 6 as
         // the encoded "DoNotCreateAtStart" flag.
         let create_flags = r.i16()?;
@@ -772,9 +773,10 @@ impl GameBuilder {
         let strings_off = r.u16()? as usize;
         let new_flags = r.u16()?;
         def.oc_flags2 = new_flags;
-        let preferences = r.u16()?;
-        // Preferences bit 10: "Use fine detection" (pixel-accurate collisions).
-        def.fine_collisions = preferences & 0x0400 != 0;
+        // Bit 2 is "collide as a box". The preferences word also has a fine
+        // detection bit, but the editor sets that one on every object.
+        def.fine_collisions = new_flags & 0x0004 == 0;
+        let _preferences = r.u16()?;
         let id = r.ascii(4)?;
         def.identifier.copy_from_slice(id);
         let _bg = r.color()?;
@@ -839,56 +841,34 @@ impl GameBuilder {
                         }
                     }
                 }
+                if matches!(counter.display_type, 2 | 3) {
+                    // Border (size and colour), shape, fill type. Every bar
+                    // of the game is a rectangle with one colour.
+                    let _border = dr.take(8)?;
+                    let _fill = dr.i16()?;
+                    counter.color.copy_from_slice(&dr.take(4)?[..3]);
+                }
             }
             def.counter = Some(counter);
         }
 
+        // Extension objects keep their own data at `ext_off`, after 20 bytes
+        // of extension headers.
+        let ext_off = ext_off.max(0) as usize;
+        if def.object_type == 35 && ext_off > 0 {
+            def.platform = read_platform(data.get(ext_off + 20..).unwrap_or(&[]));
+            if def.platform.is_none() {
+                self.warn(format!("object '{}': unreadable platform movement data", def.name));
+            }
+        }
+
         // Text Blitter (txtblt.mfx) keeps a sprite-sheet font and its text in
         // the extension data. The layout below matches the object data used by
-        // Clickteam's Text Blitter; 20 bytes of extension headers come first.
-        let ext_off = ext_off.max(0) as usize;
-        if def.object_type == 33 && ext_off > 0 && ext_off + 20 < data.len() {
-            let base = ext_off + 20;
-            if base + 1470 <= data.len() {
-                let slice = &data[base..];
-                let u16_at = |at: usize| -> u16 {
-                    u16::from_le_bytes([slice[at], slice[at + 1]])
-                };
-                let i32_at = |at: usize| -> i32 {
-                    i32::from_le_bytes([
-                        slice[at],
-                        slice[at + 1],
-                        slice[at + 2],
-                        slice[at + 3],
-                    ])
-                };
-                let text_end = (140 + 1024).min(slice.len());
-                let text_raw = &slice[140..text_end];
-                let text_len = text_raw.iter().position(|b| *b == 0).unwrap_or(text_raw.len());
-                let text = String::from_utf8_lossy(&text_raw[..text_len]).to_string();
-                let map_end = (1470 + 256).min(slice.len());
-                let map_raw = &slice[1470..map_end];
-                let map_len = map_raw.iter().position(|b| *b == 0).unwrap_or(map_raw.len());
-                let charmap = String::from_utf8_lossy(&map_raw[..map_len]).to_string();
-                def.text_blitter = Some(TextBlitterDef {
-                    width: u16_at(4) as i32,
-                    height: u16_at(6) as i32,
-                    text,
-                    char_width: i32_at(1424),
-                    char_height: i32_at(1428),
-                    x_spacing: i32_at(1432),
-                    y_spacing: i32_at(1436),
-                    char_offset: i32_at(1440),
-                    image_width: i32_at(1444),
-                    image_height: i32_at(1448),
-                    image_offset_x: i32_at(1452),
-                    image_offset_y: i32_at(1456),
-                    flags: i32_at(1460),
-                    image: u16_at(1468),
-                    charmap,
-                    horizontal_align: 0,
-                    vertical_align: 0,
-                });
+        // Clickteam's Text Blitter.
+        if def.object_type == 33 && ext_off > 0 {
+            match read_text_blitter(data.get(ext_off + 20..).unwrap_or(&[])) {
+                Ok(text) => def.text_blitter = Some(text),
+                Err(e) => self.warn(format!("object '{}' text blitter: {}", def.name, e)),
             }
         }
         Ok(())
@@ -1016,13 +996,17 @@ impl GameBuilder {
                         frame.width = hr.i32()?;
                         frame.height = hr.i32()?;
                         frame.background = hr.color()?;
-                        hr.u32()?;
+                        frame.flags = hr.u32()?;
                     }
                 }
                 FRAME_NAME => {
                     let mut nr = Reader::new(&payload);
                     frame.name = self.string_from(&mut nr);
                 }
+                FRAME_FADE_IN => match read_transition(&payload) {
+                    Ok(t) => frame.fade_in = Some(t),
+                    Err(e) => self.warn(format!("{}: fade in: {}", frame.name, e)),
+                },
                 FRAME_VIRTUAL => {
                     let mut vr = Reader::new(&payload);
                     if vr.remaining() >= 16 {
@@ -1059,15 +1043,12 @@ impl GameBuilder {
                         }
                     }
                 }
+                // One record of 20 bytes per layer: ink effect, colour,
+                // shader, number of parameters and their offset. No layer of
+                // the game has a shader.
                 FRAME_LAYER_EFFECTS => {
-                    if std::env::var_os("FNAC_DEBUG_EXTRA").is_some() {
-                        eprintln!(
-                            "frame {} chunk {} {} bytes {:02x?}",
-                            index,
-                            id,
-                            payload.len(),
-                            &payload[..payload.len().min(128)]
-                        );
+                    for (layer, record) in frame.layers.iter_mut().zip(payload.chunks_exact(20)) {
+                        layer.ink_effect = Reader::new(record).u32()?;
                     }
                 }
                 13119 | 13120 => {
@@ -1128,6 +1109,7 @@ impl GameBuilder {
                             y_coeff,
                             backgrounds,
                             background_index,
+                            ink_effect: 0,
                         });
                     }
                 }
@@ -1468,9 +1450,8 @@ impl GameBuilder {
                     param.ints.push(r.i16()? as i32);
                 }
             }
-            24 => {
-                param.ints.push(r.take(4)?[0] as i32);
-            }
+            // A colour: R, G, B, 0.
+            24 => int(r, param)?,
             32 => {
                 param.ints.push(r.u8()? as i32);
                 param.ints.push(r.u8()? as i32);
@@ -1490,9 +1471,8 @@ impl GameBuilder {
                 param.ints.push(r.i32()?);
                 param.ints.push(r.i16()? as i32);
             }
-            40 | 41 | 64 => {
-                param.text = Some(r.cstring()?);
-            }
+            40 | 41 => param.text = Some(r.cstring()?),
+            64 => param.text = Some(r.wstring()?),
             47 | 51 => {
                 param.ints.push(r.i16()? as i32);
                 param.ints.push(r.i16()? as i32);
@@ -1537,18 +1517,14 @@ impl GameBuilder {
     }
 
     fn read_position(&mut self, r: &mut Reader, param: &mut Param) -> Result<()> {
-        // CTFAK Position: parent, flags, x, y, slope, angle (six shorts),
+        // 22 bytes: parent object, flags, x, y, slope, angle (six shorts),
         // direction (i32), parent type, parent list, layer (three shorts).
-        // That is nine shorts and one i32. The old code read three shorts too
-        // many, which shifted the create action's object handle and parent.
-        for _ in 0..9 {
-            if r.remaining() < 2 {
-                return Ok(());
-            }
+        for _ in 0..6 {
             param.ints.push(r.i16()? as i32);
         }
-        if r.remaining() >= 4 {
-            param.ints.push(r.i32()?);
+        param.ints.push(r.i32()?);
+        for _ in 0..3 {
+            param.ints.push(r.i16()? as i32);
         }
         Ok(())
     }
@@ -1603,10 +1579,11 @@ impl GameBuilder {
                             let _ = r.f32();
                         }
                     }
+                    // Global value or string: the index follows one i32.
                     24 | 50 => {
-                        if r.pos() + 8 <= body_end {
-                            let _ = r.i32();
-                            let _ = r.i32();
+                        if r.pos() + 6 <= body_end {
+                            r.i32()?;
+                            expr.index = Some(r.i16()?);
                         }
                     }
                     _ => {}
@@ -1894,7 +1871,7 @@ impl GameBuilder {
                     }
                 }
             }
-            let duration_ms = crate::soundbank::ogg_duration_ms(audio).unwrap_or(0.0);
+            let (rate, duration_ms) = crate::soundbank::ogg_info(audio).unwrap_or((0, 0.0));
             if self.opts.want_sounds {
                 self.sound_bank.push(crate::soundbank::SoundEntry {
                     handle,
@@ -1908,6 +1885,7 @@ impl GameBuilder {
                 format: format.to_string(),
                 file: if wrote { file } else { String::new() },
                 duration_ms,
+                rate,
             });
         }
         self.report.sounds = self.game.sounds.len();
@@ -1930,68 +1908,48 @@ impl GameBuilder {
         Ok(())
     }
 
-    /// Image handles whose pixels are needed for fine collision. Only Active
-    /// objects with the fine-collision preference, on either side of an
-    /// Active/Active collision condition, need a mask.
-    fn collision_mask_handles(&self) -> Vec<u32> {
-        let mut infos: Vec<u16> = Vec::new();
+    /// Image handles whose pixels are needed for fine detection: the images
+    /// of Active objects that do not collide as a box and take part in a
+    /// collision or mouse condition, or are moved by a platform object.
+    fn collision_mask_handles(&self) -> BTreeSet<u32> {
+        let mut infos: BTreeSet<u16> = BTreeSet::new();
         for frame in &self.game.frames {
             for ev in &frame.events {
                 for c in &ev.conditions {
-                    if c.object_type != 2 || (c.num != -14 && c.num != -4) {
-                        continue;
-                    }
-                    if !infos.contains(&c.object_info) {
-                        infos.push(c.object_info);
-                    }
-                    for p in &c.params {
-                        if p.code == 1 {
-                            if let Some(v) = p.ints.get(1) {
-                                let info = *v as u16;
-                                if !infos.contains(&info) {
-                                    infos.push(info);
-                                }
-                            }
+                    match (c.object_type, c.num) {
+                        (2, -4 | -13 | -14 | -23) => {
+                            infos.insert(c.object_info);
                         }
+                        (-6, -4 | -7) => {}
+                        _ => continue,
                     }
+                    let objects = c.params.iter().filter(|p| p.code == 1);
+                    infos.extend(objects.filter_map(|p| p.ints.get(1)).map(|v| *v as u16));
+                }
+                for a in ev.actions.iter().filter(|a| (a.object_type, a.num) == (35, 82)) {
+                    let objects = a.params.iter().filter(|p| p.code == 1);
+                    infos.extend(objects.filter_map(|p| p.ints.get(1)).map(|v| *v as u16));
                 }
             }
         }
-        let objects = &self.game.objects;
-        let mut handles: Vec<u32> = Vec::new();
-        let mut push_object = |o: &ObjectDef| {
-            if o.object_type != 2 || !o.fine_collisions {
-                return;
-            }
-            for a in &o.animations {
-                for d in &a.directions {
-                    for f in &d.frames {
-                        let h = *f as u32;
-                        if !handles.contains(&h) {
-                            handles.push(h);
-                        }
-                    }
-                }
-            }
+        // Bit 15 marks a qualifier: every object that has it.
+        let wanted = |o: &ObjectDef| {
+            infos.contains(&o.handle) || o.qualifiers.iter().any(|q| infos.contains(&(q | 0x8000)))
         };
-        for info in infos {
-            if info & 0x8000 != 0 {
-                let q = info & 0x7fff;
-                for o in objects {
-                    if o.qualifiers.contains(&q) {
-                        push_object(o);
-                    }
-                }
-            } else if let Some(o) = objects.iter().find(|o| o.handle == info) {
-                push_object(o);
-            }
-        }
-        handles
+        self.game
+            .objects
+            .iter()
+            .filter(|o| o.object_type == 2 && o.fine_collisions && wanted(o))
+            .flat_map(|o| &o.animations)
+            .flat_map(|a| &a.directions)
+            .flat_map(|d| &d.frames)
+            .map(|f| *f as u32)
+            .collect()
     }
 
     /// Image bank indices that the preview frame needs.
-    fn preview_needed(&self) -> std::collections::BTreeSet<usize> {
-        let mut out = std::collections::BTreeSet::new();
+    fn preview_needed(&self) -> BTreeSet<usize> {
+        let mut out = BTreeSet::new();
         let Some(index) = self.opts.preview_frame else { return out };
         let Some(frame) = self.game.frames.get(index) else { return out };
         for inst in &frame.instances {
@@ -2147,6 +2105,92 @@ impl GameBuilder {
             }
         }
     }
+}
+
+/// Transition header (32 bytes): file id, effect id, duration, flags, colour,
+/// then the offsets of the file name and the parameters.
+fn read_transition(data: &[u8]) -> Result<Transition> {
+    let mut r = Reader::new(data);
+    r.skip(4)?;
+    let effect = String::from_utf8_lossy(r.take(4)?).trim_end_matches('\0').to_string();
+    let duration_ms = r.i32()?;
+    let flags = r.u32()?;
+    let color = r.u32()?.to_le_bytes();
+    let name_off = r.u32()? as usize;
+    let param_off = r.u32()? as usize;
+    let param_size = r.u32()? as usize;
+    r.set_pos(name_off);
+    let module = r.wstring()?;
+    r.set_pos(param_off);
+    let params = r.take(param_size)?.to_vec();
+    Ok(Transition { module, effect, duration_ms, flags, color, params })
+}
+
+/// Text Blitter object data. The strings are fixed-size, NUL-terminated ANSI
+/// fields; the unread parts hold callbacks and editor data.
+fn read_text_blitter(data: &[u8]) -> Result<TextBlitterDef> {
+    let mut r = Reader::new(data);
+    let text_field = |r: &mut Reader, size: usize| -> Result<String> {
+        let raw = r.take(size)?;
+        let raw = raw.split(|b| *b == 0).next().unwrap_or(&[]);
+        Ok(raw.iter().map(|b| *b as char).collect())
+    };
+    r.skip(4)?;
+    let mut t = TextBlitterDef { width: r.u16()? as i32, height: r.u16()? as i32, ..Default::default() };
+    r.set_pos(140);
+    t.text = text_field(&mut r, 1024)?;
+    r.set_pos(1424);
+    t.char_width = r.i32()?;
+    t.char_height = r.i32()?;
+    t.x_spacing = r.i32()?;
+    t.y_spacing = r.i32()?;
+    t.char_offset = r.i32()?;
+    t.image_width = r.i32()?;
+    t.image_height = r.i32()?;
+    t.image_offset_x = r.i32()?;
+    t.image_offset_y = r.i32()?;
+    t.flags = r.i32()?;
+    let _tab_width = r.i32()?;
+    t.image = r.u16()?;
+    t.charmap = text_field(&mut r, 256)?;
+    r.set_pos(7104);
+    for margin in &mut t.margins {
+        *margin = r.i32()?;
+    }
+    t.horizontal_align = r.i32()?;
+    t.vertical_align = r.i32()?;
+    r.skip(4)?;
+    t.animation = r.u8()?;
+    r.skip(3)?;
+    t.animation_speed = r.i32()?;
+    let _counter = r.i32()?;
+    for _ in 0..16 {
+        t.animation_params.push(r.i32()?);
+    }
+    Ok(t)
+}
+
+/// Platform Movement object data: 8 unused bytes, nine numbers as 16-byte
+/// text fields, then two option bytes.
+fn read_platform(data: &[u8]) -> Option<PlatformDef> {
+    let number = |index: usize| -> Option<i32> {
+        let field = data.get(8 + index * 16..24 + index * 16)?;
+        let text = field.split(|b| *b == 0).next()?;
+        core::str::from_utf8(text).ok()?.trim().parse().ok()
+    };
+    Some(PlatformDef {
+        max_x: number(0)?,
+        max_y: number(1)?,
+        x_accel: number(2)?,
+        x_decel: number(3)?,
+        gravity: number(4)?,
+        jump_strength: number(5)?,
+        jump_hold: number(6)?,
+        step_up: number(7)?,
+        slope_correction: number(8)?,
+        through_collision_top: *data.get(152)? != 0,
+        jump_through: *data.get(153)? != 0,
+    })
 }
 
 /// Bit-packed opacity mask for fine collision, one bit per pixel.

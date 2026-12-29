@@ -187,3 +187,82 @@ fn bc4_alpha_block(px: &[[u8; 4]; 16]) -> [u8; 8] {
     out[2..8].copy_from_slice(&bits.to_le_bytes()[0..6]);
     out
 }
+
+/// Decode BC1 or BC3 blocks back to RGBA8, the way the GPU samples them. The
+/// headless renderer uses it, so a screenshot shows the packed pixels and not
+/// the pixels before compression.
+pub fn decode(format: u8, width: u16, height: u16, blocks: &[u8]) -> Vec<u8> {
+    let (w, h) = (width as usize, height as usize);
+    if format == FORMAT_RGBA8 {
+        let mut out = blocks.to_vec();
+        out.resize(w * h * 4, 0);
+        return out;
+    }
+    let mut out = vec![0u8; w * h * 4];
+    let block_bytes = if format == FORMAT_BC1 { 8 } else { 16 };
+    for (i, block) in blocks.chunks_exact(block_bytes).enumerate() {
+        let (bx, by) = (i % w.div_ceil(4), i / w.div_ceil(4));
+        let mut alpha = [255u8; 16];
+        let color = if format == FORMAT_BC1 {
+            block
+        } else {
+            let (a0, a1) = (block[0] as u32, block[1] as u32);
+            let mut bits = 0u64;
+            for (k, b) in block[2..8].iter().enumerate() {
+                bits |= (*b as u64) << (8 * k);
+            }
+            for (k, a) in alpha.iter_mut().enumerate() {
+                let index = ((bits >> (3 * k)) & 7) as u32;
+                *a = match index {
+                    0 => a0,
+                    1 => a1,
+                    n if a0 > a1 => ((8 - n) * a0 + (n - 1) * a1) / 7,
+                    6 => 0,
+                    7 => 255,
+                    n => ((6 - n) * a0 + (n - 1) * a1) / 5,
+                } as u8;
+            }
+            &block[8..16]
+        };
+        let c0 = u16::from_le_bytes([color[0], color[1]]);
+        let c1 = u16::from_le_bytes([color[2], color[3]]);
+        let (a, b) = (from565(c0), from565(c1));
+        let mix = |x: u32, y: u32, d: u32| -> [u8; 4] {
+            let m = |k: usize| ((a[k] as u32 * x + b[k] as u32 * y) / d) as u8;
+            [m(0), m(1), m(2), 255]
+        };
+        let four = format != FORMAT_BC1 || c0 > c1;
+        let palette = [
+            [a[0], a[1], a[2], 255],
+            [b[0], b[1], b[2], 255],
+            if four { mix(2, 1, 3) } else { mix(1, 1, 2) },
+            if four { mix(1, 2, 3) } else { [0, 0, 0, 0] },
+        ];
+        let bits = u32::from_le_bytes([color[4], color[5], color[6], color[7]]);
+        for k in 0..16 {
+            let (x, y) = (bx * 4 + k % 4, by * 4 + k / 4);
+            if x >= w || y >= h {
+                continue;
+            }
+            let p = palette[((bits >> (2 * k)) & 3) as usize];
+            let o = (y * w + x) * 4;
+            out[o..o + 3].copy_from_slice(&p[..3]);
+            out[o + 3] = if format == FORMAT_BC1 { p[3] } else { alpha[k] };
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn solid_blocks_survive_a_round_trip() {
+        for px in [[255u8, 0, 0, 255], [0, 255, 0, 0], [0, 0, 0, 255], [255, 255, 255, 128]] {
+            let rgba: Vec<u8> = px.repeat(8 * 4);
+            let enc = encode(8, 4, &rgba);
+            assert_eq!(decode(enc.format, enc.width, enc.height, &enc.blocks), rgba);
+        }
+    }
+}

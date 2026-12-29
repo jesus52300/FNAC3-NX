@@ -13,11 +13,12 @@
 extern crate alloc;
 
 use alloc::boxed::Box;
+use alloc::vec::Vec;
 use core::alloc::{GlobalAlloc, Layout};
 use core::panic::PanicInfo;
-use core::ptr;
 
-use fusion_core::vm::{Runtime, Sprite};
+use fusion_core::draw::Sprite;
+use fusion_core::vm::Runtime;
 
 extern "C" {
     fn malloc(size: usize) -> *mut u8;
@@ -84,10 +85,10 @@ fn panic(info: &PanicInfo) -> ! {
 
 struct State {
     rt: Runtime<'static>,
+    sprites: Vec<Sprite>,
 }
 
 static mut STATE: Option<State> = None;
-static mut QUIT: bool = false;
 static mut INIT_ERROR: [u8; 192] = [0; 192];
 
 fn set_init_error(msg: &str) {
@@ -104,12 +105,18 @@ unsafe fn state() -> Option<&'static mut State> {
     (*core::ptr::addr_of_mut!(STATE)).as_mut()
 }
 
-/// Decode the packed IR and enter a frame. Returns 0 on success.
+/// Read a value of the runtime, or the default before [`fnac_init`].
+fn read<T: Default>(f: impl FnOnce(&Runtime<'static>) -> T) -> T {
+    unsafe { state() }.map(|s| f(&s.rt)).unwrap_or_default()
+}
+
+/// Decode the packed IR. Returns 0 on success. `seed` starts the random
+/// numbers. Call [`fnac_ini_load`] next and then [`fnac_start`].
 ///
 /// `data` must stay valid for this call only; the game is decoded into owned
 /// memory.
 #[no_mangle]
-pub extern "C" fn fnac_init(data: *const u8, len: usize, start_frame: i32) -> i32 {
+pub extern "C" fn fnac_init(data: *const u8, len: usize, seed: u32) -> i32 {
     set_init_error("");
     if data.is_null() || len == 0 {
         set_init_error("game.fnac is empty");
@@ -125,20 +132,24 @@ pub extern "C" fn fnac_init(data: *const u8, len: usize, start_frame: i32) -> i3
         }
     };
     boot_note("decode ok");
-    if start_frame < 0 || start_frame as usize >= game.frames.len() {
+    let game: &'static fusion_core::Game = Box::leak(Box::new(game));
+    let rt = Runtime::new(game, seed);
+    boot_note("runtime ok");
+    unsafe { *core::ptr::addr_of_mut!(STATE) = Some(State { rt, sprites: Vec::new() }) };
+    0
+}
+
+/// Enter the first frame. The events of its first loop run here, so the save
+/// file must be loaded before. Returns 0 on success.
+#[no_mangle]
+pub extern "C" fn fnac_start(frame: i32) -> i32 {
+    let Some(s) = (unsafe { state() }) else { return 1 };
+    if frame < 0 || frame as usize >= s.rt.game.frames.len() {
         set_init_error("start frame is outside the game");
         return 3;
     }
-    let game: &'static fusion_core::Game = Box::leak(Box::new(game));
-    boot_note("runtime start");
-    let mut rt = Runtime::new(game);
-    boot_note("runtime ok");
-    rt.enter_frame(start_frame as usize);
+    s.rt.enter_frame(frame as usize);
     boot_note("frame entered");
-    unsafe {
-        *core::ptr::addr_of_mut!(STATE) = Some(State { rt });
-        *core::ptr::addr_of_mut!(QUIT) = false;
-    }
     0
 }
 
@@ -147,7 +158,7 @@ pub extern "C" fn fnac_pack_version() -> u32 {
     fusion_core::PACK_VERSION
 }
 
-/// Last decode error, as a NUL-terminated string.
+/// Last error of [`fnac_init`] or [`fnac_start`], as a NUL-terminated string.
 #[no_mangle]
 pub extern "C" fn fnac_init_error() -> *const u8 {
     core::ptr::addr_of!(INIT_ERROR) as *const u8
@@ -155,79 +166,27 @@ pub extern "C" fn fnac_init_error() -> *const u8 {
 
 #[no_mangle]
 pub extern "C" fn fnac_tick() {
-    let Some(s) = (unsafe { state() }) else { return };
-    if s.rt.quit {
-        unsafe { *core::ptr::addr_of_mut!(QUIT) = true };
-        return;
-    }
-    s.rt.tick();
-    // Apply frame changes requested by the game's own events.
-    let mut guard = 0;
-    while let Some(next) = s.rt.frame_jump.take() {
-        s.rt.enter_frame(next);
-        s.rt.restart = false;
-        guard += 1;
-        if guard > 4 {
-            break;
-        }
-    }
-    if s.rt.quit {
-        unsafe { *core::ptr::addr_of_mut!(QUIT) = true };
+    if let Some(s) = unsafe { state() } {
+        s.rt.tick();
     }
 }
 
 #[no_mangle]
 pub extern "C" fn fnac_frame() -> i32 {
-    unsafe { state().map(|s| s.rt.frame_index as i32).unwrap_or(-1) }
+    read(|rt| rt.frame_index as i32)
 }
 
 /// 1 while a visible Text Blitter with text is on screen. The frontend uses
-/// this to show the Switch "X Continue" prompt during dialogue.
+/// this to show the "Continue" prompt during dialogue.
 #[no_mangle]
 pub extern "C" fn fnac_text_active() -> i32 {
-    let Some(s) = (unsafe { state() }) else { return 0 };
-    // PixelScaler frames (Dreamscape/Deepscape) show only the top-left
-    // 256x192 part of the game window, magnified 4x.
-    let (vw, vh) = if s.rt.frame_shader() == Some(7) {
-        (256, 192)
-    } else {
-        (
-            s.rt.game.meta.window_width as i32,
-            s.rt.game.meta.window_height as i32,
-        )
-    };
-    for inst in &s.rt.instances {
-        if !inst.visible || inst.text.trim().is_empty() {
-            continue;
-        }
-        let Some(def) = s.rt.object_def(inst.object_info) else { continue };
-        if def.object_type != 33 {
-            continue;
-        }
-        // The Text Blitter draws its glyphs from its top-left corner. Only
-        // count text that is on screen, so the legend does not say "Continue"
-        // while the dialogue box is still parked off-screen.
-        let sx = inst.x - s.rt.scroll_x;
-        let sy = inst.y - s.rt.scroll_y;
-        if sx + inst.width > 0 && sx < vw && sy + inst.height > 0 && sy < vh {
-            return 1;
-        }
-    }
-    0
-}
-
-#[no_mangle]
-pub extern "C" fn fnac_frame_count() -> i32 {
-    unsafe { state().map(|s| s.rt.game.frames.len() as i32).unwrap_or(0) }
-}
-
-#[no_mangle]
-pub extern "C" fn fnac_frame_name() -> *const u8 {
-    unsafe {
-        state()
-            .and_then(|s| s.rt.frame().map(|f| f.name.as_ptr()))
-            .unwrap_or(ptr::null())
-    }
+    read(|rt| {
+        // PixelScaler frames show the top-left 256x192 part of the window,
+        // four times larger.
+        let zoom = if rt.frame_shader() == Some(7) { 4 } else { 1 };
+        let meta = &rt.game.meta;
+        rt.text_on_screen(meta.window_width / zoom, meta.window_height / zoom).into()
+    })
 }
 
 /// Display window size from the application header, not the frame size. A
@@ -235,173 +194,156 @@ pub extern "C" fn fnac_frame_name() -> *const u8 {
 /// sees.
 #[no_mangle]
 pub extern "C" fn fnac_window_width() -> i32 {
-    unsafe {
-        state()
-            .map(|s| s.rt.game.meta.window_width as i32)
-            .unwrap_or(1024)
-    }
+    read(|rt| rt.game.meta.window_width)
 }
 
 #[no_mangle]
 pub extern "C" fn fnac_window_height() -> i32 {
-    unsafe {
-        state()
-            .map(|s| s.rt.game.meta.window_height as i32)
-            .unwrap_or(768)
-    }
+    read(|rt| rt.game.meta.window_height)
 }
 
 #[no_mangle]
 pub extern "C" fn fnac_frame_width() -> i32 {
-    unsafe { state().and_then(|s| s.rt.frame().map(|f| f.width)).unwrap_or(0) }
+    read(|rt| rt.frame().width)
 }
 
 #[no_mangle]
 pub extern "C" fn fnac_frame_height() -> i32 {
-    unsafe { state().and_then(|s| s.rt.frame().map(|f| f.height)).unwrap_or(0) }
+    read(|rt| rt.frame().height)
 }
 
 /// Frame background as 0x00BBGGRR (Fusion colour order).
 #[no_mangle]
 pub extern "C" fn fnac_background() -> u32 {
-    unsafe { state().and_then(|s| s.rt.frame().map(|f| f.background)).unwrap_or(0) }
+    read(|rt| u32::from_le_bytes(rt.background))
+}
+
+/// How much of the fade from black is left, 1 to 0.
+#[no_mangle]
+pub extern "C" fn fnac_fade() -> f32 {
+    read(|rt| rt.fade())
+}
+
+/// 1 while the game shows the mouse pointer.
+#[no_mangle]
+pub extern "C" fn fnac_cursor() -> i32 {
+    read(|rt| rt.cursor.into())
 }
 
 #[no_mangle]
 pub extern "C" fn fnac_set_key(code: i32, down: i32) {
     let Some(s) = (unsafe { state() }) else { return };
-    if (0..256).contains(&code) {
-        s.rt.keys_down[code as usize] = down != 0;
+    if let Some(key) = s.rt.input.keys.get_mut(code as usize) {
+        *key = down != 0;
     }
 }
 
+/// Mouse place in window pixels.
 #[no_mangle]
 pub extern "C" fn fnac_mouse_move(x: f32, y: f32) {
     let Some(s) = (unsafe { state() }) else { return };
-    s.rt.mouse_x = x;
-    s.rt.mouse_y = y;
+    s.rt.input.mouse_x = x;
+    s.rt.input.mouse_y = y;
 }
 
+/// The left mouse button goes down. No event of the game tests its release or
+/// another button.
 #[no_mangle]
-pub extern "C" fn fnac_mouse_button(button: i32, down: i32) {
-    let Some(s) = (unsafe { state() }) else { return };
-    let pressed = down != 0;
-    if button == 0 {
-        if pressed && !s.rt.mouse_left {
-            s.rt.mouse_left_pressed = true;
-        }
-        s.rt.mouse_left = pressed;
-    } else if button == 1 {
-        if pressed {
-            s.rt.mouse_right_pressed = true;
-        }
+pub extern "C" fn fnac_mouse_press() {
+    if let Some(s) = unsafe { state() } {
+        s.rt.input.press();
     }
 }
 
-/// One playing sound, as the audio thread sees it. The audio itself is
-/// decoded by the frontend; this is the state the events wrote.
+/// One playing sound. The audio itself is decoded by the frontend; this is the
+/// state the events wrote.
 #[repr(C)]
 pub struct FnacSound {
+    /// Different for every play.
+    pub id: u32,
     pub handle: u32,
-    /// Fusion channel number (0 when the play is not tied to a channel).
-    pub slot: i32,
     /// 0-100.
     pub volume: i32,
     /// -100 left, 0 centre, 100 right.
     pub pan: i32,
-    /// Playback rate in Hz, 0 = the sample's own rate.
+    /// Playback rate in Hz.
     pub frequency: i32,
-    /// How far into the sample the play is, in milliseconds.
+    /// 1 when the sample starts again at its end.
+    pub looping: i32,
+    /// Changes when the events move the play head to `position_ms`.
+    pub seeks: u32,
     pub position_ms: f32,
-    /// Length of one play in milliseconds.
-    pub duration_ms: f32,
 }
 
-/// Fill up to `cap` playing sounds and return the number written. The frontend
-/// copies this list under a lock, then decodes and mixes outside it.
+/// Fill up to `cap` playing sounds and return the number written.
 #[no_mangle]
 pub extern "C" fn fnac_sounds(out: *mut FnacSound, cap: usize) -> usize {
     if out.is_null() || cap == 0 {
         return 0;
     }
     let Some(s) = (unsafe { state() }) else { return 0 };
-    let now = s.rt.time_ms;
     let buf = unsafe { core::slice::from_raw_parts_mut(out, cap) };
-    let mut n = 0;
-    for c in s.rt.channels.iter().take(cap) {
-        let remaining = (c.end_ms - now).max(0.0);
-        let played = (c.duration_ms - remaining).max(0.0);
-        buf[n] = FnacSound {
+    let playing = &s.rt.sounds.playing;
+    for (out, c) in buf.iter_mut().zip(playing) {
+        *out = FnacSound {
+            id: c.id,
             handle: c.handle,
-            slot: c.slot,
             volume: c.volume,
             pan: c.pan,
             frequency: c.frequency,
-            position_ms: played as f32,
-            duration_ms: c.duration_ms as f32,
+            looping: (c.loops_left != 0).into(),
+            seeks: c.seeks,
+            position_ms: c.position_ms as f32,
         };
-        n += 1;
     }
-    n
+    playing.len().min(cap)
 }
 
 /// Current frame view scroll (CenterDisplayX/Y).
 #[no_mangle]
 pub extern "C" fn fnac_scroll_x() -> i32 {
-    unsafe { state().map(|s| s.rt.scroll_x).unwrap_or(0) }
-}
-
-#[no_mangle]
-pub extern "C" fn fnac_scroll_y() -> i32 {
-    unsafe { state().map(|s| s.rt.scroll_y).unwrap_or(0) }
+    read(|rt| rt.scroll_x)
 }
 
 /// Active frame shader index, or -1 when the frame has no shader.
 #[no_mangle]
 pub extern "C" fn fnac_frame_shader() -> i32 {
-    unsafe {
-        state()
-            .and_then(|s| s.rt.frame_shader())
-            .map(|v| v as i32)
-            .unwrap_or(-1)
-    }
+    read(|rt| Some(rt.frame_shader().map_or(-1, i32::from))).unwrap_or(-1)
 }
 
 /// Image bank index of the active frame shader's first image parameter, or -1.
 #[no_mangle]
 pub extern "C" fn fnac_frame_shader_image() -> i32 {
-    unsafe {
-        state()
-            .and_then(|s| s.rt.frame_shader_image())
-            .map(|v| v as i32)
-            .unwrap_or(-1)
-    }
+    read(|rt| Some(rt.frame_shader_image().map_or(-1, i32::from))).unwrap_or(-1)
 }
 
-/// Fill up to `cap` sprites and return the number written.
+/// The sprites of the current frame, back to front. The list is valid until
+/// the next call.
 #[no_mangle]
-pub extern "C" fn fnac_sprites(out: *mut Sprite, cap: usize) -> usize {
-    if out.is_null() || cap == 0 {
-        return 0;
-    }
-    let Some(s) = (unsafe { state() }) else { return 0 };
-    let buf = unsafe { core::slice::from_raw_parts_mut(out, cap) };
-    s.rt.collect_sprites(buf)
+pub extern "C" fn fnac_sprites(count: *mut usize) -> *const Sprite {
+    let Some(s) = (unsafe { state() }) else {
+        unsafe { *count = 0 };
+        return core::ptr::null();
+    };
+    s.rt.collect_sprites(&mut s.sprites);
+    unsafe { *count = s.sprites.len() };
+    s.sprites.as_ptr()
 }
 
 #[no_mangle]
 pub extern "C" fn fnac_quit_requested() -> i32 {
-    unsafe { if *core::ptr::addr_of!(QUIT) { 1 } else { 0 } }
+    read(|rt| rt.quit.into())
 }
 
-/// Number of instances alive in the current frame.
+/// Number of objects alive in the current frame.
 #[no_mangle]
 pub extern "C" fn fnac_instance_count() -> i32 {
-    unsafe { state().map(|s| s.rt.instances.len() as i32).unwrap_or(0) }
+    read(|rt| rt.objects.iter().flatten().count() as i32)
 }
 
 /// Load the Ini object data (kcini.mfx) from an INI file. The frontend reads
-/// the file and calls this after `fnac_init`. Invalid UTF-8 is ignored.
+/// the file and calls this between `fnac_init` and `fnac_start`. Invalid UTF-8
+/// is ignored.
 #[no_mangle]
 pub extern "C" fn fnac_ini_load(data: *const u8, len: usize) {
     let Some(s) = (unsafe { state() }) else { return };
@@ -410,39 +352,32 @@ pub extern "C" fn fnac_ini_load(data: *const u8, len: usize) {
     }
     let bytes = unsafe { core::slice::from_raw_parts(data, len) };
     if let Ok(text) = core::str::from_utf8(bytes) {
-        s.rt.ini_load(text);
-        let msg = alloc::format!("ini loaded {} values", s.rt.ini_values.len());
-        boot_note(&msg);
+        s.rt.ini.load(text);
+        boot_note(&alloc::format!("ini loaded {} values", s.rt.ini.values.len()));
     }
 }
 
 /// 1 when the game changed an Ini value since the last save.
 #[no_mangle]
 pub extern "C" fn fnac_ini_dirty() -> i32 {
-    unsafe {
-        state()
-            .map(|s| if s.rt.ini_dirty { 1 } else { 0 })
-            .unwrap_or(0)
-    }
+    read(|rt| rt.ini.dirty.into())
 }
 
 /// Serialize the Ini object state into `out`. Returns the full byte length.
 /// When `cap` is too small nothing is written; call again with the size.
 #[no_mangle]
 pub extern "C" fn fnac_ini_text(out: *mut u8, cap: usize) -> usize {
-    let Some(s) = (unsafe { state() }) else { return 0 };
-    let text = s.rt.ini_text();
-    let bytes = text.as_bytes();
-    if !out.is_null() && cap >= bytes.len() {
-        unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len()) };
+    let text = read(|rt| rt.ini.text());
+    if !out.is_null() && cap >= text.len() {
+        unsafe { core::ptr::copy_nonoverlapping(text.as_ptr(), out, text.len()) };
     }
-    bytes.len()
+    text.len()
 }
 
 /// The frontend wrote the file: clear the dirty flag.
 #[no_mangle]
 pub extern "C" fn fnac_ini_clear_dirty() {
     if let Some(s) = unsafe { state() } {
-        s.rt.ini_dirty = false;
+        s.rt.ini.dirty = false;
     }
 }
