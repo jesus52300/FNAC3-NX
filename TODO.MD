@@ -9,7 +9,8 @@ See `PLAN.md` for the full plan and `JOURNEY.MD` for what each build changed.
 All of these are visual only, except the Settings section bug. None blocks
 the game.
 
-- [ ] **Settings section.** It has a bug on real hardware.
+- [ ] **Settings section.** It had a bug on real hardware. The section is
+      reworked in build 1230a; check it again on a console.
 
 - [ ] **Frame 38 cross-fade.** It starts from black, not from the picture of
       the frame before.
@@ -33,6 +34,11 @@ the game.
 - [x] Gray base and red creature behind Deepscape 1: not seen in the new
       renders of frame 23.
 
+## Fixed in build 1230a (checked headless, not on a console)
+
+- [x] Tape player: it stops at the end, rewinds in real time and plays again.
+- [x] Minigame colours: the pixel art is lossless. Needs a new `assets.fnac`.
+
 ## Open hardware checks
 
 The port is tested on hardware: night gameplay runs and the Menu runs. The
@@ -44,7 +50,11 @@ Settings section has a bug. These checks are still open:
 - [ ] Dialogue prompts show the A button.
 - [ ] Sound: every sound streams from its own decoder now. Listen for gaps in
       the nights, where the most sounds play together.
-- [ ] Settings prompt row draws correctly.
+- [ ] Settings rows draw correctly: volume, sensitivity, prompts.
+- [ ] The bars follow a held A and a finger, the volume changes, and both
+      values are still there after a restart.
+- [ ] B goes back from Settings to the menu.
+- [ ] The walking minigames have even scanlines, and no text is cut.
 - [ ] 60 fps and memory in frame 17 (6,406 instances) and in the nights.
 
 ## Later work

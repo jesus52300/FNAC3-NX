@@ -5,6 +5,27 @@ entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`). Open items and open hardware checks are tracked
 in [TODO.MD](TODO.MD).
 
+## 2026-12-30 — Tape rewind, minigame colours, Settings bars (build 1230a)
+
+**The NRO needs a new `assets.fnac`** for the colours. `game.fnac` and
+`sounds.fnac` stay the same.
+
+- **Tape player.** The sample was gone before the events could read its last
+  position, so they read 0: the tape stayed on "play" at 0 ms and a rewind had
+  nothing to do. The position of a sample that ended in this loop is now its
+  full length. Headless, frame 9: stops at 49,550 ms, rewinds in about 14
+  seconds, plays again.
+- **Minigame colours.** BC1 mixes the colours inside each 4x4 block, which
+  turned the carpet pale and the shirts gray. All images of the PixelScaler
+  frames and their grid are RGBA8 now (1,260 images, 28.5 MB more).
+- **Even scanlines.** The walking minigames (frames 22 to 40) draw 1:1, not at
+  0.9375. This hides 24 of the 768 rows at the top and at the bottom. The
+  arcade minigames keep the full view, because their score is there.
+- **Settings.** Volume and cursor sensitivity bars replace the Fullscreen and
+  Vsync rows. B goes back to the menu. The values are in `fnac3_prompts.cfg`.
+- **Prompt.** The `+` prompt says `PANICK`.
+- **Not tested on hardware or in Eden:** everything in the NRO itself.
+
 ## 2026-12-29 — New event engine, headless renderer, nights (build 1216q)
 
 The event engine, the renderer and the sound are rewritten from the game data.

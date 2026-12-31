@@ -100,6 +100,8 @@ static void next_frame(Voice& v, float out[2]) {
 }
 
 // Mix every playing sound into `out`, `frames` stereo frames.
+static float g_master = 1.0f;  // guarded by g_lock
+
 static void mix_block(int16_t* out, int frames) {
     memset(g_mix, 0, sizeof(float) * 2 * (size_t)frames);
     for (Voice& v : g_voices) {
@@ -123,7 +125,7 @@ static void mix_block(int16_t* out, int frames) {
     }
     // Clamp instead of wrapping, so a loud mix distorts but does not crackle.
     for (int i = 0; i < frames * 2; i++) {
-        float v = g_mix[i];
+        float v = g_mix[i] * g_master;
         if (v > 1.0f) v = 1.0f;
         if (v < -1.0f) v = -1.0f;
         out[i] = (int16_t)(v * 32767.0f);
@@ -252,7 +254,7 @@ static Voice* find_voice(uint32_t id) {
     return NULL;
 }
 
-void audio_update(void) {
+void audio_update(int volume) {
     if (!g_started) return;
     FnacSound now[MAX_VOICES];
     size_t n = fnac_sounds(now, MAX_VOICES);
@@ -267,6 +269,7 @@ void audio_update(void) {
     }
 
     mutexLock(&g_lock);
+    g_master = (float)volume / 100.0f;
     for (int k = 0; k < MAX_VOICES; k++) {
         Voice& v = g_voices[k];
         bool playing = false;

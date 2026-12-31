@@ -13,12 +13,13 @@
 //   Left stick / D-pad / touch : move the virtual mouse
 //   A                          : left click, Enter, Space (confirm, continue, interact)
 //   Left stick / D-pad         : also W, A, S, D
-//   B, Y                       : unused
+//   B                          : leave the Settings screen
+//   Y                          : unused
 //   X                          : Space (confirm, continue, interact)
 //   L (hold)                   : Shift (run)
 //   -                          : open the on-screen keyboard (type letters)
 //   R (hold)                   : Backspace
-//   +                          : exit
+//   +                          : exit (the prompt says PANICK)
 
 #include <math.h>
 #include <stdarg.h>
@@ -60,6 +61,13 @@
 #define TOGGLE_H 40.0f
 // Left label column of the Settings screen (world x = screen 161 + scroll 1023).
 #define TOGGLE_LABEL_X 1184.0f
+// The volume and sensitivity bars take the place of the Fullscreen and Vsync
+// rows. Same coordinates.
+#define SLIDER_X 1560.0f
+#define SLIDER_W 300.0f
+#define SLIDER_H 32.0f
+// Rows of the label image above "Reset Save-data:".
+#define SETTINGS_LABEL_CUT 200
 #define MAX_PENDING 512
 
 #define ASSET_MAGIC "FNACAT01"
@@ -187,6 +195,14 @@ static float g_mouseX = 512.0f, g_mouseY = 384.0f;
 static bool g_mouseDown = false;
 // On-screen button prompts (default on), saved in fnac3_prompts.cfg.
 static bool g_showPrompts = true;
+static int g_volume = 100;
+static int g_sensitivity = 50;  // 50 = 16 pixels per tick with the full stick
+static const struct {
+    const char* label;
+    float y;
+    int min;
+    int* value;
+} kSliders[] = {{"VOLUME:", 236.0f, 0, &g_volume}, {"SENSITIVITY:", 348.0f, 1, &g_sensitivity}};
 static char g_prompts_path[620];
 
 // Keys typed in the Switch on-screen keyboard, sent one per game tick.
@@ -384,7 +400,12 @@ static void prompts_load(void) {
     if (!g_prompts_path[0]) return;
     FILE* f = fopen(g_prompts_path, "rb");
     if (!f) return;
-    int c = fgetc(f);
+    int c = fgetc(f), volume, sensitivity;
+    // Files of older versions have only the first number.
+    if (fscanf(f, "%d %d", &volume, &sensitivity) == 2) {
+        if (volume >= 0 && volume <= 100) g_volume = volume;
+        if (sensitivity >= 1 && sensitivity <= 100) g_sensitivity = sensitivity;
+    }
     fclose(f);
     g_showPrompts = (c != '0');
 }
@@ -395,8 +416,7 @@ static void prompts_save(void) {
     snprintf(tmp, sizeof(tmp), "%s.tmp", g_prompts_path);
     FILE* f = fopen(tmp, "wb");
     if (!f) return;
-    fputc(g_showPrompts ? '1' : '0', f);
-    fputc('\n', f);
+    fprintf(f, "%d %d %d\n", g_showPrompts ? 1 : 0, g_volume, g_sensitivity);
     fflush(f);
     fclose(f);
     remove(g_prompts_path);
@@ -590,10 +610,10 @@ static bool upload_texture(uint32_t index) {
     DkImageLayoutMaker lm;
     dkImageLayoutMakerDefaults(&lm, g_device);
     if (e.format == 2) {
-        // Lossless RGBA8 rows for shader-difference images (PixelScrambleRev).
+        // Lossless RGBA8 rows: PixelScrambleRev images and minigame pixel art.
         lm.format = DkImageFormat_RGBA8_Unorm;
         lm.flags = DkImageFlags_PitchLinear;
-        lm.pitchStride = (uint32_t)e.width * 4;
+        lm.pitchStride = ((uint32_t)e.width * 4 + 31) & ~31u;  // the GPU wants 32
     } else {
         lm.format = e.format == 0 ? DkImageFormat_RGBA_BC1 : DkImageFormat_RGBA_BC3;
         // The smallest tile that holds the image: 8 rows of blocks per GOB.
@@ -921,6 +941,11 @@ static void build_frame_view(void) {
     float sx = (float)FB_WIDTH / (float)w;
     float sy = (float)FB_HEIGHT / (float)h;
     g_scale = sx < sy ? sx : sy;
+    // The walking minigames show each pixel 4x4 under a scanline grid. Below
+    // full size the lines get uneven, so draw them 1:1 and lose 24 rows at the
+    // top and bottom. The arcade minigames have their score there: they stay.
+    int32_t frame = fnac_frame();
+    if (fnac_frame_shader() == 7 && frame >= 22 && frame <= 40) g_scale = 1.0f;
     g_offX = ((float)FB_WIDTH - w * g_scale) * 0.5f;
     g_offY = ((float)FB_HEIGHT - h * g_scale) * 0.5f;
 }
@@ -934,8 +959,8 @@ static int emit_quad(Vtx* verts, float x0, float y0, float x1, float y1, float u
                      float u1, float v1, uint8_t r, uint8_t g, uint8_t b, uint8_t a,
                      float effect, float p0, float p1, float p2, float p3);
 
-// 5x7 uppercase font for the settings toggle row.
-static const unsigned char kFont5x7[27][7] = {
+// 5x7 font for the settings rows: A-Z, colon, 0-9.
+static const unsigned char kFont5x7[37][7] = {
     {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11}, {0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E},
     {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}, {0x1E,0x11,0x11,0x11,0x11,0x11,0x1E},
     {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F}, {0x1F,0x10,0x10,0x1E,0x10,0x10,0x10},
@@ -949,7 +974,12 @@ static const unsigned char kFont5x7[27][7] = {
     {0x11,0x11,0x11,0x11,0x11,0x11,0x0E}, {0x11,0x11,0x11,0x11,0x11,0x0A,0x04},
     {0x11,0x11,0x11,0x15,0x15,0x1B,0x11}, {0x11,0x11,0x0A,0x04,0x0A,0x11,0x11},
     {0x11,0x11,0x0A,0x04,0x04,0x04,0x04}, {0x1F,0x01,0x02,0x04,0x08,0x10,0x1F},
-    {0x00,0x04,0x04,0x00,0x04,0x04,0x00},
+    {0x00,0x04,0x04,0x00,0x04,0x04,0x00}, {0x0E,0x11,0x13,0x15,0x19,0x11,0x0E},
+    {0x04,0x0C,0x04,0x04,0x04,0x04,0x0E}, {0x0E,0x11,0x01,0x06,0x08,0x10,0x1F},
+    {0x1E,0x01,0x01,0x0E,0x01,0x01,0x1E}, {0x02,0x06,0x0A,0x12,0x1F,0x02,0x02},
+    {0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E}, {0x06,0x08,0x10,0x1E,0x11,0x11,0x0E},
+    {0x1F,0x01,0x02,0x04,0x08,0x08,0x08}, {0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E},
+    {0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C},
 };
 
 static void emit_text(Vtx* verts, int* n, int cap, const char* text, float x, float y,
@@ -960,7 +990,8 @@ static void emit_text(Vtx* verts, int* n, int cap, const char* text, float x, fl
             x += 4.0f * scale;
             continue;
         }
-        int gi = (c == ':') ? 26 : (c >= 'A' && c <= 'Z') ? (c - 'A') : -1;
+        int gi = (c == ':') ? 26 : (c >= 'A' && c <= 'Z') ? (c - 'A')
+                 : (c >= '0' && c <= '9') ? (c - '0' + 27) : -1;
         if (gi < 0) {
             x += 6.0f * scale;
             continue;
@@ -1287,8 +1318,9 @@ int main(int argc, char** argv) {
         int ix = (held & HidNpadButton_StickLLeft) ? -1 : (held & HidNpadButton_StickLRight) ? 1 : 0;
         int iy = (held & HidNpadButton_StickLUp) ? -1 : (held & HidNpadButton_StickLDown) ? 1 : 0;
         HidAnalogStickState stick = padGetStickPos(&pad, 0);
-        mx += (float)ix * 7.0f + (float)stick.x / 32768.0f * 9.0f;
-        my += (float)iy * 7.0f - (float)stick.y / 32768.0f * 9.0f;
+        float speed = 0.1f + 0.018f * (float)g_sensitivity;
+        mx += ((float)ix * 7.0f + (float)stick.x / 32768.0f * 9.0f) * speed;
+        my += ((float)iy * 7.0f - (float)stick.y / 32768.0f * 9.0f) * speed;
         size_t touch_count = 0;
         if (hidGetTouchScreenStates(&touch, 1) == 1 && touch.count > 0) {
             touch_count = touch.count;
@@ -1305,7 +1337,9 @@ int main(int argc, char** argv) {
         bool click = (down & HidNpadButton_A) != 0 || touch_count > 0;
         bool click_edge = click && !g_mouseDown;
         bool on_toggle = false;
-        if (click_edge && fnac_frame() == 4 && fnac_scroll_x() >= 500) {
+        bool in_settings = fnac_frame() == 4 && fnac_scroll_x() >= 500;
+        static int slider = -1;  // the bar that the player holds
+        if (click_edge && in_settings) {
             float fx = g_mouseX + (float)fnac_scroll_x();
             float fy = g_mouseY;
             if (fx >= TOGGLE_X && fx < TOGGLE_X + TOGGLE_W &&
@@ -1314,9 +1348,32 @@ int main(int argc, char** argv) {
                 prompts_save();
                 on_toggle = true;
             }
+            for (int i = 0; i < 2; i++) {
+                if (fx < SLIDER_X - 20.0f || fy < kSliders[i].y - 12.0f ||
+                    fy >= kSliders[i].y + SLIDER_H + 12.0f) continue;
+                slider = i;
+            }
+            // The game still has its Vsync button under the bars.
+            if (fx >= TOGGLE_LABEL_X && fy >= 200.0f && fy < 420.0f) on_toggle = true;
         }
-        fnac_mouse_move(g_mouseX, g_mouseY);
-        if (click_edge && !on_toggle) fnac_mouse_press();
+        if (slider >= 0 && in_settings && ((held & HidNpadButton_A) || touch_count > 0)) {
+            float part = (g_mouseX + (float)fnac_scroll_x() - SLIDER_X) / SLIDER_W;
+            int value = (int)(part * 100.0f + 0.5f);
+            if (value < kSliders[slider].min) value = kSliders[slider].min;
+            if (value > 100) value = 100;
+            *kSliders[slider].value = value;
+        } else if (slider >= 0) {
+            slider = -1;
+            prompts_save();
+        }
+        if (in_settings && !click && (down & HidNpadButton_B)) {
+            // Click the gear, which is the game's own way back.
+            fnac_mouse_move(52.0f, 699.0f);
+            fnac_mouse_press();
+        } else {
+            fnac_mouse_move(g_mouseX, g_mouseY);
+            if (click_edge && !on_toggle) fnac_mouse_press();
+        }
         g_mouseDown = click;
 
         // Send queued keyboard characters: one tick down, one tick up.
@@ -1350,7 +1407,7 @@ int main(int argc, char** argv) {
         static unsigned long long ticks = 0;
         static int32_t last_frame = -1;
         fnac_tick();
-        audio_update();
+        audio_update(g_volume);
         ticks++;
         // Save soon after the game changes an Ini value. Throttle the SD write
         // so a burst of menu changes does not write every tick.
@@ -1412,7 +1469,18 @@ int main(int argc, char** argv) {
         int drawn = 0;
         bool offscreen = false;
         for (size_t i = 0; i < count; i++) {
-            const FnacSprite& s = sprites[i];
+            FnacSprite s = sprites[i];
+            if (this_frame == 4) {
+                // The Switch is always full screen with vsync: leave out these
+                // two rows, the labels and the Vsync button.
+                int world_x = s.x + fnac_scroll_x();
+                if (world_x == 1728 && s.y == 336) continue;
+                if (world_x == 1184 && s.y == 224) {
+                    s.y += SETTINGS_LABEL_CUT;
+                    s.height -= SETTINGS_LABEL_CUT;
+                    s.v0 += SETTINGS_LABEL_CUT;
+                }
+            }
             if (s.image == SCREEN_IMAGE) {
                 // The picture has the size of the display, with the game in
                 // the middle of it.
@@ -1479,6 +1547,7 @@ int main(int argc, char** argv) {
             items[0] = {PROMPT_ICON_A, PROMPT_LBL_SELECT};
             items[1] = {PROMPT_ICON_STICK, PROMPT_LBL_MOVE};
             items[2] = {PROMPT_ICON_MINUS, PROMPT_LBL_TYPE};
+            if (settings_visible) items[2] = {PROMPT_ICON_B, PROMPT_LBL_BACK};
             items[3] = {PROMPT_ICON_PLUS, PROMPT_LBL_EXIT};
             item_count = 4;
         } else if (text_active || this_frame == 6) {
@@ -1518,11 +1587,13 @@ int main(int argc, char** argv) {
             totalW += widths[i] + (i ? 8.0f : 0.0f);
         }
         float barX0 = (float)g_gameW - 8.0f - totalW - 8.0f;
-        float barY0 = (float)g_gameH - 30.0f;
+        // The 1:1 minigames lose the lowest rows of the game window.
+        float bottom = g_offY < 0.0f ? (float)g_gameH + g_offY : (float)g_gameH;
+        float barY0 = bottom - 30.0f;
         bool prompts_on = g_showPrompts && g_promptTex.ready;
         int white_start = fade_start;
         if (prompts_on) {
-            emit_quad(verts + vn, barX0, barY0, (float)g_gameW - 4.0f, (float)g_gameH - 4.0f,
+            emit_quad(verts + vn, barX0, barY0, (float)g_gameW - 4.0f, bottom - 4.0f,
                       0.0f, 0.0f, 1.0f, 1.0f, 0, 0, 0, 150);
             vn += 6;
         }
@@ -1543,6 +1614,22 @@ int main(int argc, char** argv) {
             float tx = toggle_x + (g_showPrompts ? 85.0f : 79.0f);
             emit_text(verts, &vn, PROMPT_VERTICES, label, tx, toggle_y + 13.0f, 2.0f,
                       255, 210, 220, 255);
+            for (const auto& bar : kSliders) {
+                float x = SLIDER_X - (float)scroll_x;
+                float knob = x + SLIDER_W * (float)*bar.value / 100.0f;
+                emit_text(verts, &vn, PROMPT_VERTICES, bar.label,
+                          TOGGLE_LABEL_X - (float)scroll_x, bar.y + 5.0f, 3.0f, 255, 60, 120, 255);
+                vn += emit_quad(verts + vn, x, bar.y + 12.0f, x + SLIDER_W, bar.y + 20.0f,
+                                0.0f, 0.0f, 1.0f, 1.0f, 90, 20, 40, 255);
+                vn += emit_quad(verts + vn, x, bar.y + 12.0f, knob, bar.y + 20.0f,
+                                0.0f, 0.0f, 1.0f, 1.0f, 255, 60, 120, 255);
+                vn += emit_quad(verts + vn, knob - 6.0f, bar.y, knob + 6.0f, bar.y + SLIDER_H,
+                                0.0f, 0.0f, 1.0f, 1.0f, 255, 210, 220, 255);
+                char number[8];
+                snprintf(number, sizeof(number), "%d", *bar.value);
+                emit_text(verts, &vn, PROMPT_VERTICES, number, x + SLIDER_W + 18.0f,
+                          bar.y + 5.0f, 3.0f, 255, 210, 220, 255);
+            }
         }
         int white_count = vn - white_start;
         int prompt_start = vn;
@@ -1612,7 +1699,8 @@ int main(int argc, char** argv) {
         dkCmdBufClearColorFloat(g_cmdbuf, 0, DkColorMask_RGBA, 0.0f, 0.0f, 0.0f, 1.0f);
         // Clip sprites to the 1024x768 game window, not to the level size.
         DkScissor game_scissor = {
-            (int)g_offX, (int)g_offY, (uint32_t)(g_gameW * g_scale), (uint32_t)(g_gameH * g_scale)};
+            (uint32_t)g_offX, g_offY > 0.0f ? (uint32_t)g_offY : 0,
+            (uint32_t)(g_gameW * g_scale), (uint32_t)(g_gameH * g_scale)};
         dkCmdBufSetScissors(g_cmdbuf, 0, &game_scissor, 1);
         dkCmdBufBindShaders(g_cmdbuf, DkStageFlag_GraphicsMask, shaders, 2);
         dkCmdBufBindRasterizerState(g_cmdbuf, &raster);

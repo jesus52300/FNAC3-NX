@@ -33,7 +33,8 @@ bool audio_init(const char* sounds_path);
 
 // Copy the playing sounds from the runtime. Call once per frame after
 // `fnac_tick()`, so the mixer thread never reads the runtime state directly.
-void audio_update(void);
+// `volume` is the player's setting for the whole mix, 0-100.
+void audio_update(int volume);
 
 // Stop the mixer, `audout` and free the bank.
 void audio_shutdown(void);

@@ -1364,6 +1364,9 @@ impl<'a> Runtime<'a> {
                 let playing = sound.and_then(|s| self.sounds.sample(s.handle));
                 int(match (item.num, sound, playing) {
                     (6, _, Some(c)) => c.position_ms as i32,
+                    // The tape player copies this every loop and stops at the
+                    // full length. A 0 here would lose the place to rewind from.
+                    (6, Some(s), None) if self.sounds.ended.contains(&s.handle) => s.duration_ms as i32,
                     (8, Some(s), _) => s.duration_ms as i32,
                     (10, _, Some(c)) => c.frequency,
                     (10, Some(s), _) => s.rate as i32,

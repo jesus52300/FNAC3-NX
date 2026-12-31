@@ -44,6 +44,8 @@ impl SoundChannel {
 
 pub struct Sounds {
     pub playing: Vec<SoundChannel>,
+    /// Samples that reached their end in the last update.
+    pub ended: Vec<u32>,
     /// Every sample the events asked for, for the test report.
     pub history: Vec<u32>,
     /// Volume and pan belong to the channel: they stay for later plays and
@@ -56,6 +58,7 @@ impl Default for Sounds {
     fn default() -> Self {
         Sounds {
             playing: Vec::new(),
+            ended: Vec::new(),
             history: Vec::new(),
             settings: [(100, 0); CHANNELS],
             next_id: 1,
@@ -138,10 +141,13 @@ impl Sounds {
     /// Advance the play heads. Runs before the events, so a sample that ends
     /// now has already stopped when they test it.
     pub fn update(&mut self, elapsed_ms: f64) {
+        let ended = &mut self.ended;
+        ended.clear();
         self.playing.retain_mut(|c| {
             c.position_ms += elapsed_ms * f64::from(c.frequency) / f64::from(c.rate.max(1));
             while c.position_ms >= c.duration_ms {
                 if c.loops_left == 0 {
+                    ended.push(c.handle);
                     return false;
                 }
                 c.loops_left -= i32::from(c.loops_left > 0);
@@ -169,6 +175,9 @@ mod tests {
         assert!(s.sample(5).is_some());
         s.update(60.0);
         assert!(s.sample(5).is_none());
+        assert_eq!(s.ended, [5]);
+        s.update(1.0);
+        assert!(s.ended.is_empty());
         s.play(&game, 5, 3, 0);
         s.channel_mut(3).unwrap().frequency = 88200;
         s.update(60.0);

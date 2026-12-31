@@ -1601,8 +1601,19 @@ impl GameBuilder {
         // PixelScrambleRev subtracts two images pixel by pixel. Lossy BC1/BC3
         // blocks destroy that difference (random noise instead of the
         // picture), so the frames and key image of objects with that shader
-        // are packed lossless as RGBA8.
-        let mut lossless: Vec<u32> = Vec::new();
+        // are packed lossless as RGBA8. So is the pixel art of the PixelScaler
+        // frames: a BC1 block mixes the colours of neighbour pixels, and the
+        // shader shows each one four times larger.
+        let mut lossless: BTreeSet<u32> = BTreeSet::new();
+        let mut pixel_art: BTreeSet<u16> = BTreeSet::new();
+        for frame in &self.game.frames {
+            let Some(effect) = &frame.frame_effect else { continue };
+            let shader = self.game.shaders.get(effect.shader as usize);
+            if shader.is_some_and(|s| s.name.starts_with("PixelScaler")) {
+                lossless.extend(&effect.params);
+                pixel_art.extend(frame.instances.iter().map(|i| i.object_info));
+            }
+        }
         for def in &self.game.objects {
             let scramble = self
                 .game
@@ -1610,23 +1621,29 @@ impl GameBuilder {
                 .get(def.effect_id as usize)
                 .map(|s| s.name.starts_with("PixelScrambleRev"))
                 .unwrap_or(false);
-            if !scramble {
+            if !scramble && !pixel_art.contains(&def.handle) {
                 continue;
             }
-            for p in &def.effect_params {
-                lossless.push(*p);
+            if scramble {
+                lossless.extend(&def.effect_params);
             }
             for a in &def.animations {
                 for d in &a.directions {
                     for f in &d.frames {
-                        lossless.push(*f as u32);
+                        lossless.insert(*f as u32);
                     }
                 }
             }
             if let Some(bd) = &def.backdrop {
                 if bd.image >= 0 {
-                    lossless.push(bd.image as u32);
+                    lossless.insert(bd.image as u32);
                 }
+            }
+            if let Some(c) = &def.counter {
+                lossless.extend(c.images.iter().map(|i| *i as u32));
+            }
+            if let Some(t) = &def.text_blitter {
+                lossless.insert(t.image as u32);
             }
         }
         if let Some(dir) = &assets {
