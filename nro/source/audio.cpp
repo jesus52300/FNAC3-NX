@@ -11,6 +11,7 @@
 
 #include <malloc.h>
 #include <stdio.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -101,6 +102,8 @@ static void next_frame(Voice& v, float out[2]) {
 
 // Mix every playing sound into `out`, `frames` stereo frames.
 static float g_master = 1.0f;  // guarded by g_lock
+// The PC mix is too quiet for the Switch: the tape is at -37 dB.
+static const float BOOST = 4.0f;
 
 static void mix_block(int16_t* out, int frames) {
     memset(g_mix, 0, sizeof(float) * 2 * (size_t)frames);
@@ -123,12 +126,17 @@ static void mix_block(int16_t* out, int frames) {
             v.between += step;
         }
     }
-    // Clamp instead of wrapping, so a loud mix distorts but does not crackle.
-    for (int i = 0; i < frames * 2; i++) {
-        float v = g_mix[i] * g_master;
-        if (v > 1.0f) v = 1.0f;
-        if (v < -1.0f) v = -1.0f;
-        out[i] = (int16_t)(v * 32767.0f);
+    // Clamp like the PC game (its scares are far over full level), then boost.
+    // The limiter turns loud parts down again, at most to the PC level, and
+    // lets go in about 0.2 seconds.
+    static float level = 1.0f;
+    for (int i = 0; i < frames; i++) {
+        float left = fminf(fmaxf(g_mix[i * 2], -1.0f), 1.0f) * BOOST;
+        float right = fminf(fmaxf(g_mix[i * 2 + 1], -1.0f), 1.0f) * BOOST;
+        level = fmaxf(fmaxf(fabsf(left), fabsf(right)), fmaxf(level * 0.9999f, 1.0f));
+        float gain = g_master / level * 32767.0f;
+        out[i * 2] = (int16_t)(left * gain);
+        out[i * 2 + 1] = (int16_t)(right * gain);
     }
 }
 

@@ -54,6 +54,7 @@ Settings section has a bug. These checks are still open:
 - [ ] The bars follow a held A and a finger, the volume changes, and both
       values are still there after a restart.
 - [ ] B goes back from Settings to the menu.
+- [ ] The boosted sound (version 0.3.0) is loud enough and does not crackle.
 - [ ] The walking minigames have even scanlines, and no text is cut.
 - [ ] 60 fps and memory in frame 17 (6,406 instances) and in the nights.
 

@@ -21,7 +21,7 @@ INCLUDES    := include
 
 APP_TITLE := FNAC 3
 APP_AUTHOR  := jesus5230
-APP_VERSION := 0.2.0
+APP_VERSION := 0.3.0
 APP_ICON    := $(CURDIR)/icon.jpg
 
 ARCH    := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE

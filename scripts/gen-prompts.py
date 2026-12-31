@@ -152,7 +152,7 @@ def main():
         'LBL_MOVE': 'MOVE',
         'LBL_CONTINUE': 'CONTINUE',
         'LBL_INTERACT': 'INTERACT',
-        'LBL_EXIT': 'PANICK',
+        'LBL_EXIT': 'PANIC',
         'LBL_TYPE': 'TYPE',
         'LBL_CLICK': 'CLICK',
         'LBL_BACK': 'BACK',

@@ -19,7 +19,7 @@
 //   L (hold)                   : Shift (run)
 //   -                          : open the on-screen keyboard (type letters)
 //   R (hold)                   : Backspace
-//   +                          : exit (the prompt says PANICK)
+//   +                          : exit (the prompt says PANIC)
 
 #include <math.h>
 #include <stdarg.h>

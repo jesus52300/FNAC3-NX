@@ -5,6 +5,14 @@ entry first. Every number below comes from a run on the real v1.0.3 EXE
 (SHA-256 `549a95d0…160731`). Open items and open hardware checks are tracked
 in [TODO.MD](TODO.MD).
 
+## 2026-12-30 — Louder sound (version 0.3.0)
+
+- **Volume.** The mix is 4 times louder (+12 dB), because the PC levels are too
+  quiet on the Switch. A limiter keeps loud parts from clipping, so the scares
+  stay at the level they had.
+- **Prompt.** The `+` prompt says `PANIC`, not `PANICK`.
+- **Not tested on hardware or in Eden.**
+
 ## 2026-12-30 — Tape rewind, minigame colours, Settings bars (build 1230a)
 
 **The NRO needs a new `assets.fnac`** for the colours. `game.fnac` and
